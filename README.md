@@ -23,13 +23,13 @@
 
 ## Quick Start
 
-From the repository root on **each computer**, run the installer with `sudo` from your desktop account. It builds and installs a native package on Kali Rolling, Debian, Ubuntu, Pop!_OS, Fedora, and RHEL.
+For a supported systemd-based distribution where you intend to build from source locally, run the installer from the repository root with `sudo` from your desktop account. It builds and installs a native package on Kali Rolling, Debian, Ubuntu, Pop!_OS, Fedora, and RHEL.
 
 ```sh
 sudo ./dist/install.sh
 ```
 
-The installer configures input device permissions, the systemd user service, desktop autostart, and firewall rules for firewalld or UFW. If the new group memberships have not taken effect, sign out and back in.
+The installer configures input device permissions, the systemd user service, desktop autostart, and firewall rules for firewalld or UFW. If the new group memberships have not taken effect, sign out and back in. For the CI-only antiX/Ubuntu setup below, install the prebuilt release assets instead.
 
 **For the antiX/Ubuntu deployment, do not run this installer on either computer:** it builds locally. Install the Ubuntu DEB from the GitHub Release and use the prebuilt x86-64 archive plus the [antiX/Sway guide](docs/antix.md) on antiX. The archive is built by GitHub Actions against a glibc 2.35 baseline. The installer above remains available for other users who intentionally build from source on supported systemd-based distributions.
 

@@ -129,7 +129,7 @@ jobs:
             bash -euo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
-              apt-get install -y --no-install-recommends libc-bin libfontconfig1 libxkbcommon0
+              apt-get install -y --no-install-recommends libc-bin libgcc-s1 libstdc++6 libfontconfig1 libxkbcommon0
               bundle="$(find /artifacts -maxdepth 1 -name "*.tar.gz" -print -quit)"
               test -n "$bundle"
               mkdir -p /tmp/manguesechee
