@@ -4,6 +4,7 @@
 //! libinput context is confined to a dedicated OS thread and joins the same
 //! grab-epoch/readiness contract so handoff waits for it like other readers.
 
+use anyhow::Context;
 use manguesechee_core::config::TouchpadConfig;
 use manguesechee_core::events::{InputEvent, KeyCode};
 use manguesechee_input::{KeyboardCapture, MouseCapture, TouchpadCapture};

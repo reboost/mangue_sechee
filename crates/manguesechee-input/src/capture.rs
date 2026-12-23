@@ -512,7 +512,7 @@ mod tests {
         let mut pointer = Pointer::default();
         pointer.push(InputEventKind::RelAxis(RelativeAxisType::REL_X), 5);
         pointer.push(
-            InputEventKind::Synchronization(evdev::SynchronizationCode::SYN_REPORT),
+            InputEventKind::Synchronization(evdev::Synchronization::SYN_REPORT),
             0,
         );
         assert_eq!(pointer.out.len(), 1);
