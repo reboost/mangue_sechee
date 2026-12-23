@@ -41,12 +41,23 @@ impl Default for TouchpadSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 struct TouchpadMotionConfig {
     scale_x: f32,
     scale_y: f32,
     margin_x: i32,
     margin_y: i32,
+}
+
+impl Default for TouchpadMotionConfig {
+    fn default() -> Self {
+        Self {
+            scale_x: 1.0,
+            scale_y: 1.0,
+            margin_x: 0,
+            margin_y: 0,
+        }
+    }
 }
 
 impl TouchpadMotionConfig {
@@ -94,7 +105,7 @@ fn hysteresis_margin(resolution: i32, multiplier: f32) -> i32 {
     if resolution <= 0 {
         return 0;
     }
-    ((resolution as f32 * 0.5 * multiplier).round() as i32).max(0)
+    (((resolution / 2) as f32 * multiplier).round() as i32).max(0)
 }
 
 /// Equivalent to libinput's per-axis evdev_hysteresis().
@@ -816,6 +827,7 @@ mod tests {
     #[test]
     fn libinput_touchpad_hysteresis_uses_half_of_each_axis_resolution() {
         assert_eq!(hysteresis_margin(44, 1.0), 22);
+        assert_eq!(hysteresis_margin(45, 1.0), 22);
         assert_eq!(hysteresis_margin(68, 1.0), 34);
         assert_eq!(hysteresis_margin(68, 0.5), 17);
         assert_eq!(hysteresis_margin(68, 0.0), 0);
