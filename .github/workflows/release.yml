@@ -41,6 +41,7 @@ jobs:
               curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
                 | sh -s -- -y --profile minimal --default-toolchain 1.92.0 --component rustfmt
               chmod -R a+rX /opt/rustup /opt/cargo
+              chown -R builder:builder /opt/rustup /opt/cargo
 
               # Run compiler, tests, and packaging as an ordinary user. Some
               # filesystem-permission tests correctly fail when executed as root.
