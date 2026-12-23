@@ -40,6 +40,7 @@ jobs:
 
               rustc --version
               cargo --version
+              for script in dist/*.sh dist/antix/*.sh; do bash -n "$script"; done
               cargo fmt --all -- --check
               XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
                 cargo test --workspace --locked
@@ -64,6 +65,11 @@ jobs:
 
               dpkg-deb --info dist/*.deb
               rpm -qpl dist/*.rpm
+              bundle="$(find dist -maxdepth 1 -name '*-linux-x86_64-glibc2.35.tar.gz' -print -quit)"
+              test -n "$bundle"
+              for path in bin/manguesechee-agent bin/manguesechee-cli bin/manguesechee-ui install-antix.sh share/udev/rules.d/70-manguesechee.rules; do
+                tar -tzf "$bundle" | grep -q "/$path$"
+              done
 
               {
                 echo "Build userspace: Ubuntu 22.04"

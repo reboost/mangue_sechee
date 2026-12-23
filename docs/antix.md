@@ -9,7 +9,7 @@ Both systems use the same x86_64 Linux binaries. The release bundle is built in 
 Download \`manguesechee-<version>-linux-x86_64-glibc2.35.tar.gz\`, verify it with the release's \`SHA256SUMS\`, then extract it:
 
 \`\`\`sh
-sha256sum -c SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
 tar -xzf manguesechee-*-linux-x86_64-glibc2.35.tar.gz
 cd manguesechee-*-linux-x86_64-glibc2.35
 \`\`\`
@@ -46,7 +46,7 @@ After signing out and back in, check:
 
 \`\`\`sh
 id -nG
-ls -l /dev/input/event* /dev/uinput
+ls -l /dev/input/event*
 test -r /dev/input/eventN
 \`\`\`
 
@@ -73,7 +73,7 @@ manguesechee-cli daemon stop
 manguesechee-cli daemon start
 \`\`\`
 
-Direct \`daemon restart\` works without systemd. \`daemon enable/disable\` remains systemd-specific; use the Sway \`exec\` line for login startup. A per-user runsvdir may be started from Sway if desired, but it must inherit the desktop environment. Do not install the agent as a system boot service.
+Direct \`daemon restart\` works without systemd. \`daemon enable/disable\` remains systemd-specific; use the Sway \`exec\` line for login startup. The Sway-session startup is the supported antiX path. Do not install the agent as a system boot service: a boot-time process would lack the Wayland display and clipboard environment.
 
 Optional screen-size detection uses \`wlr-randr\`. Otherwise set actual dimensions under \`[screen]\` in the config.
 
