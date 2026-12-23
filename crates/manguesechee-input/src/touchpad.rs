@@ -574,7 +574,10 @@ impl TouchpadCapture {
             .map_err(|_| anyhow!("libinput could not assign desktop input seat {seat}"))?;
 
         let motion_scale = effective_motion_scale(&settings);
-        info!(seat, motion_scale, "libinput udev touchpad context initialized");
+        info!(
+            seat,
+            motion_scale, "libinput udev touchpad context initialized"
+        );
         Ok(Self {
             input,
             handles,
