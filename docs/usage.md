@@ -4,7 +4,7 @@ Start with [installation](#installation-and-upgrades) and [pairing](#connecting-
 
 ## Installation and upgrades
 
-Run the following command from the repository root on each supported systemd-based machine. Use `sudo` from the desktop account that will run Manguesechee so the installer can identify the build user and configure the correct user service. **Do not use this installer on antiX:** it requires a local Rust/Cargo build and systemd package hooks. Use the [prebuilt antiX + Sway guide](antix.md).
+Run the following command from the repository root only when you intend to build from source locally on a supported systemd-based machine. Use `sudo` from the desktop account that will run Manguesechee so the installer can identify the build user and configure the correct user service. **For the antiX/Ubuntu CI-only deployment, do not run this installer on either computer:** it compiles locally. Install the Ubuntu DEB and the antiX archive from GitHub Releases as described in the [prebuilt antiX + Sway guide](antix.md).
 
 ```sh
 sudo ./dist/install.sh

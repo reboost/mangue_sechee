@@ -31,7 +31,7 @@ sudo ./dist/install.sh
 
 The installer configures input device permissions, the systemd user service, desktop autostart, and firewall rules for firewalld or UFW. If the new group memberships have not taken effect, sign out and back in.
 
-**antiX is not supported by this installer:** it builds locally and its package hooks use systemd. Use the prebuilt x86-64 archive and the [antiX/Sway guide](docs/antix.md) instead. The archive is built by GitHub Actions against a glibc 2.35 baseline.
+**For the antiX/Ubuntu deployment, do not run this installer on either computer:** it builds locally. Install the Ubuntu DEB from the GitHub Release and use the prebuilt x86-64 archive plus the [antiX/Sway guide](docs/antix.md) on antiX. The archive is built by GitHub Actions against a glibc 2.35 baseline. The installer above remains available for other users who intentionally build from source on supported systemd-based distributions.
 
 1. Open `manguesechee-ui` on both machines as your desktop user.
 2. On the machine with your keyboard and mouse, open **Peers**. Select **Connect** next to the other machine or use **+ Connect Machine** and enter its address, such as `192.168.1.50:24800`.
