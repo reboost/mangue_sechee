@@ -162,13 +162,13 @@ manguesechee-cli resistance 150
 
 ### Agent service
 
-The commands below describe the systemd user unit used by the native DEB/RPM packages. On antiX, start the agent from the Sway session with `exec manguesechee-cli daemon start`; direct `start`, `stop`, `status`, and `restart` work without systemd. Use Sway configuration (or a per-user runsvdir launched from Sway) for autostart rather than `daemon enable/disable`. See the [antiX guide](antix.md).
+The commands below describe the systemd user unit used by the native DEB/RPM packages. On antiX, start the agent from the Sway session with `exec manguesechee-cli daemon start`; direct `start`, `stop`, `status`, and `restart` work without systemd. Use Sway configuration for autostart rather than `daemon enable/disable`. See the [antiX guide](antix.md).
 
 | Command | Effect |
 |---|---|
 | `manguesechee-cli daemon status` | Check the agent process and systemd user unit. |
 | `manguesechee-cli daemon start` | Start the agent. |
-| `manguesechee-cli daemon restart` | Restart the systemd user service. |
+| `manguesechee-cli daemon restart` | Restart the agent through systemd or direct process management when systemd is unavailable. |
 | `manguesechee-cli daemon stop` | Stop the agent. |
 | `manguesechee-cli daemon enable` | Enable the systemd user unit and start it immediately. |
 | `manguesechee-cli daemon disable` | Disable automatic starts by systemd, leaving the current process running. |

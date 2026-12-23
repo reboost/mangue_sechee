@@ -6,32 +6,32 @@ Both systems use the same x86_64 Linux binaries. The release bundle is built in 
 
 ## 1. Install the shared binary bundle
 
-Download \`manguesechee-<version>-linux-x86_64-glibc2.35.tar.gz\`, verify it with the release's \`SHA256SUMS\`, then extract it:
+Download `manguesechee-<version>-linux-x86_64-glibc2.35.tar.gz`, verify it with the release's `SHA256SUMS`, then extract it:
 
-\`\`\`sh
+```sh
 sha256sum --ignore-missing -c SHA256SUMS
 tar -xzf manguesechee-*-linux-x86_64-glibc2.35.tar.gz
 cd manguesechee-*-linux-x86_64-glibc2.35
-\`\`\`
+```
 
 Install runtime libraries and Wayland clipboard tools if missing:
 
-\`\`\`sh
+```sh
 sudo apt update
 sudo apt install --no-install-recommends libfontconfig1 libxkbcommon0 wl-clipboard
-\`\`\`
+```
 
 Install for the desktop account:
 
-\`\`\`sh
+```sh
 sudo ./install-antix.sh "$USER" host
-\`\`\`
+```
 
-The \`host\` role grants physical evdev access through the \`input\` group, but not \`uinput\` access. Choose \`both\` only if antiX will also receive/inject remote keyboard and mouse events:
+The `host` role grants physical evdev access through the `input` group, but not `uinput` access. Choose `both` only if antiX will also receive/inject remote keyboard and mouse events:
 
-\`\`\`sh
+```sh
 sudo ./install-antix.sh "$USER" both
-\`\`\`
+```
 
 The script installs binaries and a dedicated eudev rule. It does not install Rust/Cargo, compile, open firewall ports, create a systemd unit, or alter runit services.
 
@@ -39,49 +39,49 @@ The script installs binaries and a dedicated eudev rule. It does not install Rus
 
 The rule is independent of logind ACLs:
 
-- \`/dev/input/event*\`: \`root:input\`, mode \`0660\`
-- \`/dev/uinput\`: \`root:uinput\`, mode \`0660\`
+- `/dev/input/event*`: `root:input`, mode `0660`
+- `/dev/uinput`: `root:uinput`, mode `0660`
 
 After signing out and back in, check:
 
-\`\`\`sh
+```sh
 id -nG
 ls -l /dev/input/event*
 test -r /dev/input/eventN
-\`\`\`
+```
 
-Replace \`eventN\` with the actual keyboard/mouse event node. If using \`both\`, also check \`test -w /dev/uinput\`. The installer creates missing groups; \`both\` additionally loads \`uinput\` and adds it to \`/etc/modules-load.d/manguesechee.conf\`.
+Replace `eventN` with the actual keyboard/mouse event node. If using `both`, check `ls -l /dev/uinput` and `test -w /dev/uinput` too. The installer creates missing groups; `both` additionally loads `uinput` and adds it to `/etc/modules-load.d/manguesechee.conf`.
 
-Membership in \`input\` can expose physical keystrokes. Keep it limited to the trusted desktop account.
+Membership in `input` can expose physical keystrokes. Keep it limited to the trusted desktop account.
 
 ## 3. Start in Sway (no systemd)
 
-The agent needs the live Wayland environment and clipboard socket. Do not start it as a root-level runit service before Sway creates \`WAYLAND_DISPLAY\` and \`XDG_RUNTIME_DIR\`.
+The agent needs the live Wayland environment and clipboard socket. Do not start it as a root-level runit service before Sway creates `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR`.
 
-Add to \`~/.config/sway/config\`:
+Add to `~/.config/sway/config`:
 
-\`\`\`sway
+```sway
 exec manguesechee-cli daemon start
-\`\`\`
+```
 
 Reload Sway or log in again. The CLI falls back to spawning the sibling agent directly when systemd is unavailable. Manage it from a terminal in the same Sway session:
 
-\`\`\`sh
+```sh
 manguesechee-cli daemon status
 manguesechee-cli daemon restart
 manguesechee-cli daemon stop
 manguesechee-cli daemon start
-\`\`\`
+```
 
-Direct \`daemon restart\` works without systemd. \`daemon enable/disable\` remains systemd-specific; use the Sway \`exec\` line for login startup. The Sway-session startup is the supported antiX path. Do not install the agent as a system boot service: a boot-time process would lack the Wayland display and clipboard environment.
+Direct `daemon restart` works without systemd. `daemon enable/disable` remains systemd-specific; use the Sway `exec` line for login startup. The Sway-session startup is the supported antiX path. Do not install the agent as a system boot service: a boot-time process would lack the Wayland display and clipboard environment.
 
-Optional screen-size detection uses \`wlr-randr\`. Otherwise set actual dimensions under \`[screen]\` in the config.
+Optional screen-size detection uses `wlr-randr`. Otherwise set actual dimensions under `[screen]` in the config.
 
 ## 4. Configure antiX as controller
 
-Keep \`[input].enabled = true\` on antiX. Merge these settings into the existing configuration, preserving the generated device identity and saved peers:
+Keep `[input].enabled = true` on antiX. Merge these settings into the existing configuration, preserving the generated device identity and saved peers:
 
-\`\`\`toml
+```toml
 [network]
 discovery = false
 port = 24800
@@ -92,7 +92,7 @@ enabled = true
 [clipboard]
 enabled = true
 files_enabled = true
-\`\`\`
+```
 
 Start with direct IP and discovery disabled. UDP 5353 can remain closed until mDNS is deliberately enabled.
 
@@ -100,61 +100,61 @@ Start with direct IP and discovery disabled. UDP 5353 can remain closed until mD
 
 Install the matching DEB from the same release; this uses prebuilt binaries:
 
-\`\`\`sh
+```sh
 sudo apt install ./manguesechee_<version>_amd64.deb
 sudo apt install --no-install-recommends xclip
-\`\`\`
+```
 
-Set \`enabled = false\` under \`[input]\` on Ubuntu (receive-only), while keeping clipboard and file sharing enabled:
+Set `enabled = false` under `[input]` on Ubuntu (receive-only), while keeping clipboard and file sharing enabled:
 
-\`\`\`toml
+```toml
 [input]
 enabled = false
 
 [clipboard]
 enabled = true
 files_enabled = true
-\`\`\`
+```
 
-The existing DEB hook adds both \`input\` and \`uinput\` groups for general bidirectional use. For this receive-only client, remove the unnecessary physical-input permission:
+The existing DEB hook adds both `input` and `uinput` groups for general bidirectional use. For this receive-only client, remove the unnecessary physical-input permission:
 
-\`\`\`sh
+```sh
 sudo gpasswd -d "$USER" input
-\`\`\`
+```
 
-Sign out and back in. Keep \`uinput\` membership so Ubuntu can inject received events. Run the UI/CLI as the desktop user, never with \`sudo\`.
+Sign out and back in. Keep `uinput` membership so Ubuntu can inject received events. Run the UI/CLI as the desktop user, never with `sudo`.
 
 Check Xorg environment variables:
 
-\`\`\`sh
+```sh
 echo "$XDG_SESSION_TYPE"
 echo "$DISPLAY"
 echo "$XAUTHORITY"
 manguesechee-cli daemon status
-\`\`\`
+```
 
-The X11 clipboard backend uses \`xclip\` (and optionally \`xsel\`). The systemd user unit passes \`DISPLAY\` and \`XAUTHORITY\` from the session.
+The X11 clipboard backend uses `xclip` (and optionally `xsel`). The systemd user unit passes `DISPLAY` and `XAUTHORITY` from the session.
 
 ## 6. Network and TLS pairing
 
 Each machine listens on TCP 24800. Both directions are required because file transfers open a separate connection to the receiver's listening port. Permit inbound TCP 24800 on both firewalls, restricted to the peer LAN IP where possible:
 
-\`\`\`sh
+```sh
 sudo ufw allow from <PEER_LAN_IP> to any port 24800 proto tcp
-\`\`\`
+```
 
 UDP 5353 is only needed for mDNS. On antiX, connect directly:
 
-\`\`\`sh
+```sh
 manguesechee-cli connect <UBUNTU_LAN_IP>:24800
-\`\`\`
+```
 
 On both computers, compare the six-digit pairing codes:
 
-\`\`\`sh
+```sh
 manguesechee-cli pairings
 manguesechee-cli approve <LOCAL_REQUEST_ID>
-\`\`\`
+```
 
 Approve only matching codes and expected peers, within two minutes. TLS 1.3 is mandatory.
 
@@ -162,20 +162,20 @@ Approve only matching codes and expected peers, within two minutes. TLS 1.3 is m
 
 Place Ubuntu to the right:
 
-\`\`\`sh
+```sh
 manguesechee-cli layout set <UBUNTU_LAN_IP>:24800 right
-\`\`\`
+```
 
-Test \`Ctrl+Alt+Right\` first, then edge-gliding. \`Ctrl+Alt+Escape\` returns control to antiX. Test text clipboard both ways, then a small file and folder. The default file-selection limit is 500 MiB; both machines must accept TCP 24800.
+Test `Ctrl+Alt+Right` first, then edge-gliding. `Ctrl+Alt+Escape` returns control to antiX. Test text clipboard both ways, then a small file and folder. The default file-selection limit is 500 MiB; both machines must accept TCP 24800.
 
 ## 8. Recovery and rollback
 
-Keep SSH access to antiX tested and a physical keyboard available. Test \`Ctrl+Alt+Escape\` before relying on edge switching. From SSH, stop the agent:
+Keep SSH access to antiX tested and a physical keyboard available. Test `Ctrl+Alt+Escape` before relying on edge switching. From SSH, stop the agent:
 
-\`\`\`sh
+```sh
 pkill -TERM -u <ANTIX_USER> -x manguesechee-agent
-\`\`\`
+```
 
 Terminating the agent releases its evdev grabs. Do not rely solely on a Sway key binding as recovery.
 
-To roll back antiX, stop the agent, remove the Sway \`exec\` line, delete \`/usr/local/bin/manguesechee-{agent,cli,ui}\` and \`/etc/udev/rules.d/70-manguesechee.rules\`, then reload udev rules. Preserve \`~/.config/manguesechee/\` to retain the device identity and pairings. On Ubuntu, use \`sudo apt remove manguesechee\`; back up its config first if you need the TLS identity and saved trust records.
+To roll back antiX, stop the agent and remove the Sway `exec` line. Then run `sudo rm -f /usr/local/bin/manguesechee-agent /usr/local/bin/manguesechee-cli /usr/local/bin/manguesechee-ui /etc/udev/rules.d/70-manguesechee.rules` and reload udev rules with `sudo udevadm control --reload-rules`. Preserve `~/.config/manguesechee/` to retain the device identity and pairings. On Ubuntu, use `sudo apt remove manguesechee`; back up its config first if you need the TLS identity and saved trust records.
