@@ -372,6 +372,13 @@ fn apply_settings(device: &mut input::Device, settings: &TouchpadConfig) {
     }
 }
 
+/// libinput exposes touchpads as pointer devices and identifies them
+/// through udev's ID_INPUT_TOUCHPAD property. DeviceCapability::Touch is
+/// reserved for touchscreen devices.
+fn is_touchpad_device(pointer: bool, id_input_touchpad: Option<&str>) -> bool {
+    pointer && id_input_touchpad == Some("1")
+}
+
 /// Returns true when this libinput device was newly detected as a touchpad.
 /// A newly added touchpad is grabbed immediately when forwarding is active.
 fn device_added(
@@ -380,8 +387,22 @@ fn device_added(
     settings: &TouchpadConfig,
 ) -> anyhow::Result<bool> {
     let sysname = device.sysname().to_owned();
-    let touchpad = device.has_capability(DeviceCapability::Touch)
-        && device.has_capability(DeviceCapability::Pointer);
+    let pointer = device.has_capability(DeviceCapability::Pointer);
+    let id_input_touchpad = unsafe {
+        device.udev_device().and_then(|udev| {
+            udev.property_value("ID_INPUT_TOUCHPAD")
+                .map(|value| value.to_string_lossy().into_owned())
+        })
+    };
+    let touchpad = is_touchpad_device(pointer, id_input_touchpad.as_deref());
+    debug!(
+        device = %device.name(),
+        node = %sysname,
+        pointer,
+        id_input_touchpad = ?id_input_touchpad,
+        touchpad,
+        "libinput device classified"
+    );
 
     if !touchpad {
         // The libinput context also opens mice/keyboards for seat features
@@ -613,6 +634,14 @@ impl Drop for TouchpadCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touchpad_detection_uses_udev_type_for_pointer_devices() {
+        assert!(is_touchpad_device(true, Some("1")));
+        assert!(!is_touchpad_device(true, Some("0")));
+        assert!(!is_touchpad_device(true, None));
+        assert!(!is_touchpad_device(false, Some("1")));
+    }
 
     #[test]
     fn fractional_pointer_motion_is_accumulated_without_loss() {
