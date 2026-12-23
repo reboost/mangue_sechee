@@ -18,7 +18,7 @@ Install runtime libraries and Wayland clipboard tools if missing:
 
 ```sh
 sudo apt update
-sudo apt install --no-install-recommends libfontconfig1 libxkbcommon0 wl-clipboard
+sudo apt install --no-install-recommends libgcc-s1 libstdc++6 libfontconfig1 libxkbcommon0 wl-clipboard
 ```
 
 Install for the desktop account:
@@ -116,13 +116,7 @@ enabled = true
 files_enabled = true
 ```
 
-The existing DEB hook adds both `input` and `uinput` groups for general bidirectional use. For this receive-only client, remove the unnecessary physical-input permission:
-
-```sh
-sudo gpasswd -d "$USER" input
-```
-
-Sign out and back in. Keep `uinput` membership so Ubuntu can inject received events. Run the UI/CLI as the desktop user, never with `sudo`.
+The existing DEB hook adds both `input` and `uinput` groups and grants active-session ACLs for input devices. For this receive-only client, the required setting is `[input].enabled = false`: the agent will not capture Ubuntu's physical keyboard/mouse for outgoing control. The package's udev/logind permissions may still make the device nodes accessible to the active desktop user; removing only the `input` group is not a complete ACL revocation. Keep `uinput` access so Ubuntu can inject received events. Run the UI/CLI as the desktop user, never with `sudo`.
 
 Check Xorg environment variables:
 
