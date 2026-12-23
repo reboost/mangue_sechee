@@ -62,9 +62,8 @@ jobs:
               echo "$cargo_version"
               for script in dist/*.sh dist/antix/*.sh; do bash -n "$script"; done
               builder cargo fmt --all -- --check
-              xdg_config="/tmp/manguesechee-xdg-config-$GITHUB_RUN_ID"
-              xdg_cache="/tmp/manguesechee-xdg-cache-$GITHUB_RUN_ID"
-              builder mkdir -p "$xdg_config" "$xdg_cache"
+              xdg_config="$(builder mktemp -d)"
+              xdg_cache="$(builder mktemp -d)"
               builder env XDG_CONFIG_HOME="$xdg_config" XDG_CACHE_HOME="$xdg_cache" \
                 cargo test --workspace --locked
               builder cargo build --release --workspace --locked
