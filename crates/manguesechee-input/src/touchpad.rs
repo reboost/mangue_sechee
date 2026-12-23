@@ -7,17 +7,15 @@
 
 use anyhow::{anyhow, Context};
 use input::event::device::DeviceEvent;
-use input::event::pointer::{
-    Axis, ButtonState, PointerEvent, PointerScrollEvent,
-};
+use input::event::pointer::{Axis, ButtonState, PointerEvent, PointerScrollEvent};
 use input::event::{Event, EventTrait};
 use input::{
     ClickMethod, ClickfingerButtonMap, DeviceCapability, DragLockState, Libinput,
     LibinputInterface, ScrollMethod, TapButtonMap,
 };
 use manguesechee_core::config::{
-    TouchpadClickMethod, TouchpadClickfingerButtonMap, TouchpadConfig,
-    TouchpadScrollMethod, TouchpadTapButtonMap, TouchpadTapDragLock,
+    TouchpadClickMethod, TouchpadClickfingerButtonMap, TouchpadConfig, TouchpadScrollMethod,
+    TouchpadTapButtonMap, TouchpadTapDragLock,
 };
 use manguesechee_core::events::{InputEvent, MouseButton};
 use std::collections::{HashMap, HashSet};
@@ -55,10 +53,14 @@ impl LibinputInterface for TouchpadInterface {
     fn open_restricted(&mut self, path: &Path, flags: i32) -> Result<OwnedFd, i32> {
         let file = OpenOptions::new()
             .custom_flags(flags)
-            .read((flags & libc::O_ACCMODE == libc::O_RDONLY)
-                || (flags & libc::O_ACCMODE == libc::O_RDWR))
-            .write((flags & libc::O_ACCMODE == libc::O_WRONLY)
-                || (flags & libc::O_ACCMODE == libc::O_RDWR))
+            .read(
+                (flags & libc::O_ACCMODE == libc::O_RDONLY)
+                    || (flags & libc::O_ACCMODE == libc::O_RDWR),
+            )
+            .write(
+                (flags & libc::O_ACCMODE == libc::O_WRONLY)
+                    || (flags & libc::O_ACCMODE == libc::O_RDWR),
+            )
             .open(path)
             .map_err(|error| error.raw_os_error().unwrap_or(libc::EIO))?;
 
@@ -72,9 +74,7 @@ impl LibinputInterface for TouchpadInterface {
 
         if is_event_node {
             let original_fd = file.as_raw_fd();
-            let duplicate = unsafe {
-                libc::fcntl(original_fd, libc::F_DUPFD_CLOEXEC, 0)
-            };
+            let duplicate = unsafe { libc::fcntl(original_fd, libc::F_DUPFD_CLOEXEC, 0) };
             if duplicate < 0 {
                 return Err(std::io::Error::last_os_error()
                     .raw_os_error()
@@ -215,10 +215,9 @@ fn translate_pointer_event(
                 Some(InputEvent::MouseMove { dx, dy })
             }
         }
-        PointerEvent::Button(event) => button_from_code(
-            event.button(),
-            event.button_state() == ButtonState::Pressed,
-        ),
+        PointerEvent::Button(event) => {
+            button_from_code(event.button(), event.button_state() == ButtonState::Pressed)
+        }
         PointerEvent::ScrollWheel(event) => {
             let horizontal = if event.has_axis(Axis::Horizontal) {
                 event.scroll_value_v120(Axis::Horizontal)
@@ -262,11 +261,7 @@ fn translate_pointer_event(
     }
 }
 
-fn log_config_result<E: std::fmt::Debug>(
-    device: &str,
-    setting: &str,
-    result: Result<(), E>,
-) {
+fn log_config_result<E: std::fmt::Debug>(device: &str, setting: &str, result: Result<(), E>) {
     if let Err(error) = result {
         warn!(
             touchpad = %device,
@@ -285,7 +280,11 @@ fn apply_settings(device: &mut input::Device, settings: &TouchpadConfig) {
             TouchpadTapButtonMap::LeftRightMiddle => TapButtonMap::LeftRightMiddle,
             TouchpadTapButtonMap::LeftMiddleRight => TapButtonMap::LeftMiddleRight,
         };
-        log_config_result(&name, "tap_button_map", device.config_tap_set_button_map(map));
+        log_config_result(
+            &name,
+            "tap_button_map",
+            device.config_tap_set_button_map(map),
+        );
     }
     if let Some(enabled) = settings.tap_drag {
         log_config_result(
@@ -316,12 +315,8 @@ fn apply_settings(device: &mut input::Device, settings: &TouchpadConfig) {
 
     if let Some(map) = settings.clickfinger_button_map {
         let map = match map {
-            TouchpadClickfingerButtonMap::LeftRightMiddle => {
-                ClickfingerButtonMap::LeftRightMiddle
-            }
-            TouchpadClickfingerButtonMap::LeftMiddleRight => {
-                ClickfingerButtonMap::LeftMiddleRight
-            }
+            TouchpadClickfingerButtonMap::LeftRightMiddle => ClickfingerButtonMap::LeftRightMiddle,
+            TouchpadClickfingerButtonMap::LeftMiddleRight => ClickfingerButtonMap::LeftMiddleRight,
         };
         log_config_result(
             &name,
@@ -334,7 +329,11 @@ fn apply_settings(device: &mut input::Device, settings: &TouchpadConfig) {
             TouchpadClickMethod::ButtonAreas => ClickMethod::ButtonAreas,
             TouchpadClickMethod::Clickfinger => ClickMethod::Clickfinger,
         };
-        log_config_result(&name, "click_method", device.config_click_set_method(method));
+        log_config_result(
+            &name,
+            "click_method",
+            device.config_click_set_method(method),
+        );
     }
 
     // libinput requires a button to be selected before enabling button scroll.
@@ -352,7 +351,11 @@ fn apply_settings(device: &mut input::Device, settings: &TouchpadConfig) {
             TouchpadScrollMethod::Edge => ScrollMethod::Edge,
             TouchpadScrollMethod::OnButtonDown => ScrollMethod::OnButtonDown,
         };
-        log_config_result(&name, "scroll_method", device.config_scroll_set_method(method));
+        log_config_result(
+            &name,
+            "scroll_method",
+            device.config_scroll_set_method(method),
+        );
     }
     if let Some(enabled) = settings.natural_scroll {
         log_config_result(
@@ -377,11 +380,7 @@ fn apply_settings(device: &mut input::Device, settings: &TouchpadConfig) {
         );
     }
     if let Some(enabled) = settings.left_handed {
-        log_config_result(
-            &name,
-            "left_handed",
-            device.config_left_handed_set(enabled),
-        );
+        log_config_result(&name, "left_handed", device.config_left_handed_set(enabled));
     }
 }
 

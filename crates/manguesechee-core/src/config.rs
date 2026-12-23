@@ -208,7 +208,10 @@ mod tests {
 
         let options = cfg.input.touchpad;
         assert_eq!(options.tap_to_click, Some(true));
-        assert_eq!(options.tap_button_map, Some(TouchpadTapButtonMap::LeftMiddleRight));
+        assert_eq!(
+            options.tap_button_map,
+            Some(TouchpadTapButtonMap::LeftMiddleRight)
+        );
         assert_eq!(options.natural_scroll, Some(true));
         assert_eq!(options.scroll_method, Some(TouchpadScrollMethod::TwoFinger));
         assert_eq!(options.click_method, Some(TouchpadClickMethod::Clickfinger));
@@ -230,10 +233,8 @@ mod tests {
 
     #[test]
     fn deprecated_touchpad_tuning_values_are_loaded_without_reinterpretation() {
-        let input: InputConfig = toml::from_str(
-            "touchpad_sensitivity = 0.7\ntouchpad_hysteresis = 1.5",
-        )
-        .unwrap();
+        let input: InputConfig =
+            toml::from_str("touchpad_sensitivity = 0.7\ntouchpad_hysteresis = 1.5").unwrap();
         assert_eq!(input.touchpad_sensitivity, 0.7);
         assert_eq!(input.touchpad_hysteresis, 1.5);
         assert_eq!(input.touchpad, TouchpadConfig::default());

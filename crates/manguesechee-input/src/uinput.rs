@@ -291,7 +291,6 @@ impl Drop for KeyboardInjector {
     }
 }
 
-
 #[cfg(test)]
 mod scroll_tests {
     use super::*;

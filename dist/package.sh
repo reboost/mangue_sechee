@@ -59,6 +59,11 @@ case "$FORMAT" in
       echo "  Install via: sudo apt install -y pkg-config libfontconfig1-dev libxkbcommon-dev"
       exit 1
     fi
+    if ! pkg-config --exists libinput 2>/dev/null; then
+      echo "error: libinput development libraries not found."
+      echo "  Install via: sudo apt install -y libinput-dev"
+      exit 1
+    fi
     ;;
   rpm)
     if ! command -v rpmbuild &>/dev/null; then
@@ -68,6 +73,11 @@ case "$FORMAT" in
     if ! command -v pkg-config &>/dev/null || ! pkg-config --exists fontconfig 2>/dev/null; then
       echo "error: fontconfig development libraries not found."
       echo "  Install via: sudo dnf install -y pkgconf-pkg-config fontconfig-devel libxkbcommon-devel"
+      exit 1
+    fi
+    if ! pkg-config --exists libinput 2>/dev/null; then
+      echo "error: libinput development libraries not found."
+      echo "  Install via: sudo dnf install -y libinput-devel"
       exit 1
     fi
     ;;
@@ -191,7 +201,8 @@ Summary:        $DESCRIPTION
 License:        $LICENSE
 URL:            $URL
 BuildArch:      $ARCH_RPM
-Requires:       libinput\nRecommends:     wl-clipboard, xclip, libnotify
+Requires:       libinput
+Recommends:     wl-clipboard, xclip, libnotify
 
 %description
 $DESCRIPTION
