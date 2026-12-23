@@ -46,9 +46,7 @@ impl TouchpadMotionConfig {
             && axes.contains(AbsoluteAxisType::ABS_MT_POSITION_Y)
         {
             (53usize, 54usize)
-        } else if axes.contains(AbsoluteAxisType::ABS_X)
-            && axes.contains(AbsoluteAxisType::ABS_Y)
-        {
+        } else if axes.contains(AbsoluteAxisType::ABS_X) && axes.contains(AbsoluteAxisType::ABS_Y) {
             (0usize, 1usize)
         } else {
             return Self::default();
@@ -111,12 +109,9 @@ impl TouchpadMotionConfig {
 /// LIBINPUT_FUZZ_35 for ABS_MT_POSITION_X.
 fn read_libinput_fuzz(path: &Path, axis_code: usize) -> Option<i32> {
     let event_name = path.file_name()?.to_str()?;
-    let device_number = fs::read_to_string(
-        Path::new("/sys/class/input").join(event_name).join("dev"),
-    )
-    .ok()?;
-    let record_path = Path::new("/run/udev/data")
-        .join(format!("c{}", device_number.trim()));
+    let device_number =
+        fs::read_to_string(Path::new("/sys/class/input").join(event_name).join("dev")).ok()?;
+    let record_path = Path::new("/run/udev/data").join(format!("c{}", device_number.trim()));
     let record = fs::read_to_string(record_path).ok()?;
     parse_libinput_fuzz(&record, axis_code)
 }
