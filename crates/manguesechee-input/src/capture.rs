@@ -498,6 +498,10 @@ mod tests {
             InputEventKind::RelAxis(RelativeAxisType::REL_WHEEL_HI_RES),
             30,
         );
+        pointer.push(
+            InputEventKind::Synchronization(evdev::Synchronization::SYN_REPORT),
+            0,
+        );
         let events = drain(&mut pointer);
         assert_eq!(events.len(), 1);
         assert!(matches!(
