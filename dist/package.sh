@@ -76,9 +76,13 @@ esac
 # ── Build release binaries ────────────────────────────────────────────────────
 
 echo ""
-echo "==> Building release binaries…"
-cd "$REPO_ROOT"
-cargo build --release --workspace --locked
+if [[ "${MANGUESECHEE_SKIP_BUILD:-0}" == "1" ]]; then
+  echo "==> Using the existing release binaries (MANGUESECHEE_SKIP_BUILD=1)…"
+else
+  echo "==> Building release binaries…"
+  cd "$REPO_ROOT"
+  cargo build --release --workspace --locked
+fi
 
 AGENT_BIN="$REPO_ROOT/target/release/manguesechee-agent"
 UI_BIN="$REPO_ROOT/target/release/manguesechee-ui"

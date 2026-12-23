@@ -4,7 +4,7 @@ Start with [installation](#installation-and-upgrades) and [pairing](#connecting-
 
 ## Installation and upgrades
 
-Run the following command from the repository root on each machine. Use `sudo` from the desktop account that will run Manguesechee so the installer can identify the build user and configure the correct user service.
+Run the following command from the repository root on each supported systemd-based machine. Use `sudo` from the desktop account that will run Manguesechee so the installer can identify the build user and configure the correct user service. **Do not use this installer on antiX:** it requires a local Rust/Cargo build and systemd package hooks. Use the [prebuilt antiX + Sway guide](antix.md).
 
 ```sh
 sudo ./dist/install.sh
@@ -161,6 +161,8 @@ manguesechee-cli resistance 150
 `layout set` accepts `left`, `right`, `above`, and `below`. For negative coordinates, use `--` before the positional arguments, for example `manguesechee-cli layout grid -- 192.168.1.50:24800 -1 0`. The controller stores the coordinates locally and sends the relative direction to the connected peer. `resistance` sets the local dwell delay in milliseconds.
 
 ### Agent service
+
+The commands below describe the systemd user unit used by the native DEB/RPM packages. On antiX, start the agent from the Sway session with `exec manguesechee-cli daemon start`; direct `start`, `stop`, `status`, and `restart` work without systemd. Use Sway configuration (or a per-user runsvdir launched from Sway) for autostart rather than `daemon enable/disable`. See the [antiX guide](antix.md).
 
 | Command | Effect |
 |---|---|

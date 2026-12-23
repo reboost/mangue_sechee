@@ -31,6 +31,8 @@ sudo ./dist/install.sh
 
 The installer configures input device permissions, the systemd user service, desktop autostart, and firewall rules for firewalld or UFW. If the new group memberships have not taken effect, sign out and back in.
 
+**antiX is not supported by this installer:** it builds locally and its package hooks use systemd. Use the prebuilt x86-64 archive and the [antiX/Sway guide](docs/antix.md) instead. The archive is built by GitHub Actions against a glibc 2.35 baseline.
+
 1. Open `manguesechee-ui` on both machines as your desktop user.
 2. On the machine with your keyboard and mouse, open **Peers**. Select **Connect** next to the other machine or use **+ Connect Machine** and enter its address, such as `192.168.1.50:24800`.
 3. Compare the six-digit codes. If they match, choose **Confirm & Pair** on both machines within two minutes. Reject unexpected requests or mismatched codes.
@@ -54,6 +56,7 @@ The binaries are in `target/release/`. A Cargo build leaves device permissions a
 
 - [Usage guide](docs/usage.md) covers [headless pairing](docs/usage.md#pairing-from-the-terminal), [file transfers](docs/usage.md#clipboard-and-file-transfers), [configuration](docs/usage.md#configuration), desktop shortcuts, and [troubleshooting](docs/usage.md#troubleshooting).
 - [Architecture](docs/architecture.md) describes discovery, session authentication, input routing, clipboard delivery, and local IPC.
+- [antiX + Sway installation](docs/antix.md) covers the prebuilt binary archive, eudev permissions, non-systemd startup, and the Ubuntu Xorg client.
 
 ## Workspace Crates
 
