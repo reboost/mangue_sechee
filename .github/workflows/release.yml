@@ -45,42 +45,49 @@ jobs:
 
               # Run compiler, tests, and packaging as an ordinary user. Some
               # filesystem-permission tests correctly fail when executed as root.
-              runuser -u builder -- env \
-                HOME=/home/builder \
-                RUSTUP_HOME=/opt/rustup \
-                CARGO_HOME=/opt/cargo \
-                PATH="/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-                GITHUB_REF="$GITHUB_REF" \
-                GITHUB_REF_NAME="$GITHUB_REF_NAME" \
-                bash -euo pipefail <<\BUILD
-              cd /workspace
-              rustc --version
-              cargo --version
+              builder() {
+                runuser -u builder -- env \
+                  HOME=/home/builder \
+                  RUSTUP_HOME=/opt/rustup \
+                  CARGO_HOME=/opt/cargo \
+                  PATH="/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+                  GITHUB_REF="$GITHUB_REF" \
+                  GITHUB_REF_NAME="$GITHUB_REF_NAME" \
+                  "$@"
+              }
+
+              rustc_version="$(builder rustc --version)"
+              cargo_version="$(builder cargo --version)"
+              echo "$rustc_version"
+              echo "$cargo_version"
               for script in dist/*.sh dist/antix/*.sh; do bash -n "$script"; done
-              cargo fmt --all -- --check
-              XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+              builder cargo fmt --all -- --check
+              xdg_config="/tmp/manguesechee-xdg-config-$GITHUB_RUN_ID"
+              xdg_cache="/tmp/manguesechee-xdg-cache-$GITHUB_RUN_ID"
+              builder mkdir -p "$xdg_config" "$xdg_cache"
+              builder env XDG_CONFIG_HOME="$xdg_config" XDG_CACHE_HOME="$xdg_cache" \
                 cargo test --workspace --locked
-              cargo build --release --workspace --locked
+              builder cargo build --release --workspace --locked
 
               if [[ "$GITHUB_REF" == refs/tags/* ]]; then
                 source dist/platform.sh
-                crates="$(cargo metadata --no-deps --format-version 1 | jq -r ".packages[].version" | sort -u)"
+                crates="$(builder cargo metadata --no-deps --format-version 1 | jq -r ".packages[].version" | sort -u)"
                 if [[ "v$package_version" != "$GITHUB_REF_NAME" || "$crates" != "$package_version" ]]; then
                   echo "tag $GITHUB_REF_NAME, package $package_version, crates $crates" >&2
                   exit 1
                 fi
               fi
 
-              MANGUESECHEE_SKIP_BUILD=1 ./dist/package.sh --deb
-              MANGUESECHEE_SKIP_BUILD=1 ./dist/package.sh --rpm
-              ./dist/bundle.sh "$PWD/dist"
-              ./dist/check-glibc.sh 2.35 \
+              builder env MANGUESECHEE_SKIP_BUILD=1 ./dist/package.sh --deb
+              builder env MANGUESECHEE_SKIP_BUILD=1 ./dist/package.sh --rpm
+              builder ./dist/bundle.sh "$PWD/dist"
+              builder ./dist/check-glibc.sh 2.35 \
                 target/release/manguesechee-agent \
                 target/release/manguesechee-cli \
                 target/release/manguesechee-ui
 
-              dpkg-deb --info dist/*.deb
-              rpm -qpl dist/*.rpm
+              builder dpkg-deb --info dist/*.deb
+              builder rpm -qpl dist/*.rpm
               bundle="$(find dist -maxdepth 1 -name '*-linux-x86_64-glibc2.35.tar.gz' -print -quit)"
               test -n "$bundle"
               for path in bin/manguesechee-agent bin/manguesechee-cli bin/manguesechee-ui install-antix.sh share/udev/rules.d/70-manguesechee.rules; do
@@ -91,8 +98,8 @@ jobs:
                 echo "Build userspace: Ubuntu 22.04"
                 echo "Architecture: $(uname -m)"
                 echo "GLIBC baseline: 2.35"
-                rustc --version
-                cargo --version
+                echo "$rustc_version"
+                echo "$cargo_version"
                 for binary in target/release/manguesechee-agent target/release/manguesechee-cli target/release/manguesechee-ui; do
                   echo
                   echo "[$binary]"
@@ -103,7 +110,6 @@ jobs:
 
               (cd dist && sha256sum *.deb *.rpm *.tar.gz > SHA256SUMS)
               test -s dist/SHA256SUMS
-              BUILD
             '
 
       - name: Upload downloadable build assets
