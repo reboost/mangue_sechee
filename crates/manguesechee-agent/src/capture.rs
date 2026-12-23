@@ -521,7 +521,7 @@ mod tests {
         let fake = Fake {
             input: rx,
             refuse: false,
-        }
+        };
         spawn_reader(7, Kind::Keyboard, fake, links);
         assert!(matches!(reports.recv().await, Some(Report::Ready { .. })));
         for _ in 0..2 {
@@ -548,7 +548,7 @@ mod tests {
         let fake = Fake {
             input: rx,
             refuse: false,
-        }
+        };
         let mut group = Group::new(links.grab.clone(), None, None);
         let task = spawn_reader(1, Kind::Mouse, fake, links);
         group
@@ -565,13 +565,13 @@ mod tests {
         let fake = Fake {
             input: rx,
             refuse: true,
-        }
+        };
         let task = spawn_reader(1, Kind::Mouse, fake, links.clone());
         let (unplug, rx) = mpsc::channel(1);
         let fake = Fake {
             input: rx,
             refuse: false,
-        }
+        };
         spawn_reader(2, Kind::Keyboard, fake, links);
         drop(unplug);
         grab.send_replace(1);
