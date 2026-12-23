@@ -308,14 +308,9 @@ fn run_touchpad_reader(
         }
 
         match grab.has_changed() {
-            Ok(true) => apply_touchpad_epoch(
-                id,
-                &mut touchpad,
-                grab,
-                &mut pending,
-                &mut pacer,
-                reports,
-            )?,
+            Ok(true) => {
+                apply_touchpad_epoch(id, &mut touchpad, grab, &mut pending, &mut pacer, reports)?
+            }
             Ok(false) => {}
             Err(_) => break,
         }
@@ -362,14 +357,7 @@ fn run_touchpad_reader(
         // Prefer a pending ownership transition over dispatching queued input.
         match grab.has_changed() {
             Ok(true) => {
-                apply_touchpad_epoch(
-                    id,
-                    &mut touchpad,
-                    grab,
-                    &mut pending,
-                    &mut pacer,
-                    reports,
-                )?;
+                apply_touchpad_epoch(id, &mut touchpad, grab, &mut pending, &mut pacer, reports)?;
                 continue;
             }
             Ok(false) => {}
@@ -653,10 +641,7 @@ mod event_pacer_tests {
         assert_eq!(pacer.delay_before(1_000, start), Duration::ZERO);
         pacer.record_sent(1_000, start);
 
-        assert_eq!(
-            pacer.delay_before(21_000, start),
-            Duration::from_millis(20)
-        );
+        assert_eq!(pacer.delay_before(21_000, start), Duration::from_millis(20));
         assert_eq!(
             pacer.delay_before(21_000, start + Duration::from_millis(7)),
             Duration::from_millis(13)
@@ -685,15 +670,9 @@ mod event_pacer_tests {
         let mut pacer = EventPacer::default();
         pacer.record_sent(21_000, start);
 
-        assert_eq!(
-            pacer.delay_before(1_000, start),
-            Duration::ZERO
-        );
+        assert_eq!(pacer.delay_before(1_000, start), Duration::ZERO);
         pacer.record_sent(1_000, start);
-        assert_eq!(
-            pacer.delay_before(22_000, start),
-            Duration::from_millis(21)
-        );
+        assert_eq!(pacer.delay_before(22_000, start), Duration::from_millis(21));
     }
 
     #[test]
@@ -703,9 +682,6 @@ mod event_pacer_tests {
         pacer.record_sent(1_000, start);
         pacer.reset();
 
-        assert_eq!(
-            pacer.delay_before(21_000, start),
-            Duration::ZERO
-        );
+        assert_eq!(pacer.delay_before(21_000, start), Duration::ZERO);
     }
 }
