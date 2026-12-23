@@ -1,14 +1,18 @@
-//! Physical device readers: one task per device, supervised by the router.
+//! Physical device readers supervised by the input router.
 //!
-//! The router owns the grab epoch (0 = released). Every reader confirms each
-//! non-zero epoch once its exclusive grab holds, and reports its own loss.
+//! Ordinary mice and keyboards remain asynchronous evdev readers. The
+//! libinput context is confined to a dedicated OS thread and joins the same
+//! grab-epoch/readiness contract so handoff waits for it like other readers.
 
+use manguesechee_core::config::TouchpadConfig;
 use manguesechee_core::events::{InputEvent, KeyCode};
-use manguesechee_input::{KeyboardCapture, MouseCapture};
-use std::collections::HashMap;
+use manguesechee_input::{KeyboardCapture, MouseCapture, TouchpadCapture};
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tracing::warn;
@@ -17,29 +21,18 @@ use tracing::warn;
 pub enum Kind {
     Mouse,
     Keyboard,
+    Touchpad,
 }
 
 #[derive(Debug)]
 pub enum Report {
-    Ready {
-        device: u64,
-        kind: Kind,
-        held: Vec<KeyCode>,
-    },
-    Grabbed {
-        device: u64,
-        epoch: u64,
-    },
-    /// The reader stopped and closed its descriptor.
-    Lost {
-        device: u64,
-        error: String,
-    },
+    Ready { device: u64, kind: Kind, held: Vec<KeyCode> },
+    Grabbed { device: u64, epoch: u64 },
+    Lost { device: u64, error: String },
 }
 
 pub trait Device: Send + 'static {
     fn next_event(&mut self) -> impl Future<Output = anyhow::Result<InputEvent>> + Send;
-    /// An error means the device must be closed to guarantee its release.
     fn set_grab(&mut self, grab: bool) -> anyhow::Result<()>;
     fn held(&self) -> Vec<KeyCode> {
         Vec::new()
@@ -51,11 +44,7 @@ impl Device for MouseCapture {
         MouseCapture::next_event(self)
     }
     fn set_grab(&mut self, grab: bool) -> anyhow::Result<()> {
-        if grab {
-            self.grab()
-        } else {
-            self.ungrab()
-        }
+        if grab { self.grab() } else { self.ungrab() }
     }
 }
 
@@ -64,11 +53,7 @@ impl Device for KeyboardCapture {
         KeyboardCapture::next_event(self)
     }
     fn set_grab(&mut self, grab: bool) -> anyhow::Result<()> {
-        if grab {
-            self.grab()
-        } else {
-            self.ungrab()
-        }
+        if grab { self.grab() } else { self.ungrab() }
     }
     fn held(&self) -> Vec<KeyCode> {
         KeyboardCapture::held(self)
@@ -97,33 +82,25 @@ fn apply_grab<D: Device>(
 }
 
 async fn read<D: Device>(id: u64, device: &mut D, links: &mut Links) -> anyhow::Result<()> {
-    // Apply whatever ownership is current when the reader starts.
-    let Links {
-        events,
-        reports,
-        grab,
-    } = links;
+    let Links { events, reports, grab } = links;
     grab.mark_changed();
     loop {
         let event = tokio::select! {
             biased;
             changed = grab.changed() => {
-                if changed.is_err() {
-                    return Ok(());
-                }
+                if changed.is_err() { return Ok(()); }
                 apply_grab(id, device, grab, reports)?;
                 continue;
             }
             event = device.next_event() => event?,
         };
-        // A full event queue must never delay a grab change.
+
+        // A full event queue must not delay an ownership transition.
         loop {
             tokio::select! {
                 biased;
                 changed = grab.changed() => {
-                    if changed.is_err() {
-                        return Ok(());
-                    }
+                    if changed.is_err() { return Ok(()); }
                     apply_grab(id, device, grab, reports)?;
                 }
                 permit = events.reserve() => {
@@ -150,26 +127,185 @@ pub fn spawn_reader<D: Device>(
     tokio::spawn(async move {
         let error = match read(id, &mut device, &mut links).await {
             Ok(()) => "capture stopped".to_string(),
-            Err(e) => format!("{e:#}"),
+            Err(error) => format!("{error:#}"),
         };
-        // Close the descriptor before announcing the loss.
         drop(device);
         let _ = links.reports.send(Report::Lost { device: id, error });
     })
 }
 
-/// The device readers that exist while at least one peer can be controlled.
+struct TouchpadReader {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for TouchpadReader {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+enum ReaderHandle {
+    Async(JoinHandle<()>),
+    Touchpad(TouchpadReader),
+}
+
+impl ReaderHandle {
+    fn is_finished(&self) -> bool {
+        match self {
+            Self::Async(task) => task.is_finished(),
+            Self::Touchpad(reader) => reader
+                .thread
+                .as_ref()
+                .map(std::thread::JoinHandle::is_finished)
+                .unwrap_or(true),
+        }
+    }
+}
+
+fn spawn_touchpad_reader(
+    id: u64,
+    links: Links,
+    settings: TouchpadConfig,
+) -> anyhow::Result<TouchpadReader> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread_stop = stop.clone();
+    let events = links.events.clone();
+    let reports = links.reports.clone();
+    let mut grab = links.grab.clone();
+    let (start_tx, start_rx) = std::sync::mpsc::sync_channel(0);
+
+    let thread = std::thread::Builder::new()
+        .name("manguesechee-libinput".into())
+        .spawn(move || {
+            if start_rx.recv().is_err() { return; }
+            let error = match run_touchpad_reader(
+                id, settings, events, &reports, &mut grab, &thread_stop,
+            ) {
+                Ok(()) => "capture stopped".to_string(),
+                Err(error) => format!("{error:#}"),
+            };
+            let _ = reports.send(Report::Lost { device: id, error });
+        })?;
+
+    // Queue readiness before allowing the worker to report a failure.
+    let _ = links.reports.send(Report::Ready {
+        device: id,
+        kind: Kind::Touchpad,
+        held: Vec::new(),
+    });
+    let _ = start_tx.send(());
+
+    Ok(TouchpadReader { stop, thread: Some(thread) })
+}
+
+fn apply_touchpad_epoch(
+    id: u64,
+    touchpad: &mut TouchpadCapture,
+    grab: &mut watch::Receiver<u64>,
+    pending: &mut VecDeque<InputEvent>,
+    reports: &mpsc::UnboundedSender<Report>,
+) -> anyhow::Result<()> {
+    let epoch = *grab.borrow_and_update();
+    pending.clear();
+    touchpad.set_grab(epoch > 0)?;
+    if epoch > 0 {
+        let _ = reports.send(Report::Grabbed { device: id, epoch });
+    }
+    Ok(())
+}
+
+fn run_touchpad_reader(
+    id: u64,
+    settings: TouchpadConfig,
+    events: mpsc::Sender<(u64, InputEvent)>,
+    reports: &mpsc::UnboundedSender<Report>,
+    grab: &mut watch::Receiver<u64>,
+    stop: &AtomicBool,
+) -> anyhow::Result<()> {
+    let mut touchpad = TouchpadCapture::new(settings)?;
+
+    // Dispatch the seat's initial DeviceAdded events before acknowledging an
+    // ownership epoch, so existing touchpads have descriptors ready to grab.
+    let _ = touchpad.dispatch()?;
+
+    let mut pending = VecDeque::new();
+    let epoch = *grab.borrow_and_update();
+    touchpad.set_grab(epoch > 0)?;
+    if epoch > 0 {
+        let _ = reports.send(Report::Grabbed { device: id, epoch });
+    }
+
+    loop {
+        if stop.load(Ordering::Acquire) || events.is_closed() { break; }
+
+        match grab.has_changed() {
+            Ok(true) => apply_touchpad_epoch(id, &mut touchpad, grab, &mut pending, reports)?,
+            Ok(false) => {}
+            Err(_) => break,
+        }
+
+        while let Some(event) = pending.pop_front() {
+            match events.try_reserve() {
+                Ok(permit) => permit.send((id, event)),
+                Err(_) => {
+                    pending.push_front(event);
+                    break;
+                }
+            }
+        }
+        if !pending.is_empty() {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
+
+        let mut descriptor = libc::pollfd {
+            fd: touchpad.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut descriptor, 1, 10) };
+        if ready < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted { continue; }
+            return Err(error).context("poll libinput");
+        }
+        if ready == 0 { continue; }
+
+        // Prefer a pending ownership transition over dispatching queued input.
+        match grab.has_changed() {
+            Ok(true) => {
+                apply_touchpad_epoch(id, &mut touchpad, grab, &mut pending, reports)?;
+                continue;
+            }
+            Ok(false) => {}
+            Err(_) => break,
+        }
+
+        if descriptor.revents & libc::POLLIN != 0 {
+            pending.extend(touchpad.dispatch()?);
+        } else if descriptor.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            anyhow::bail!("libinput file descriptor reported an input error");
+        }
+    }
+
+    let _ = touchpad.set_grab(false);
+    Ok(())
+}
+
 pub struct Group {
     pub events: mpsc::Receiver<(u64, InputEvent)>,
     pub reports: mpsc::UnboundedReceiver<Report>,
     links: Links,
     mice: Option<PathBuf>,
     keyboards: Option<PathBuf>,
-    touchpad_settings: manguesechee_input::TouchpadSettings,
-    running: HashMap<(Kind, PathBuf), JoinHandle<()>>,
+    touchpad_settings: TouchpadConfig,
+    running: HashMap<(Kind, PathBuf), ReaderHandle>,
     next_id: u64,
     seen: Option<SystemTime>,
-    /// Scans left to run: new nodes get their permissions slightly later.
     retries: u8,
 }
 
@@ -184,14 +320,10 @@ impl Group {
         Self {
             events,
             reports,
-            links: Links {
-                events: events_tx,
-                reports: reports_tx,
-                grab,
-            },
+            links: Links { events: events_tx, reports: reports_tx, grab },
             mice,
             keyboards,
-            touchpad_settings: manguesechee_input::TouchpadSettings::default(),
+            touchpad_settings: TouchpadConfig::default(),
             running: HashMap::new(),
             next_id: 0,
             seen: None,
@@ -199,86 +331,79 @@ impl Group {
         }
     }
 
-    pub fn with_touchpad_settings(
-        mut self,
-        settings: manguesechee_input::TouchpadSettings,
-    ) -> Self {
+    pub fn with_touchpad_settings(mut self, settings: TouchpadConfig) -> Self {
         self.touchpad_settings = settings;
         self
     }
 
-    /// Rescan when devices changed or a kind has no working reader.
+    /// Rescan raw devices and restart a failed libinput seat worker. The
+    /// running libinput context handles touchpad add/remove events itself.
     pub fn refresh(&mut self) {
         let changed = std::fs::metadata("/dev/input")
-            .and_then(|m| m.modified())
+            .and_then(|metadata| metadata.modified())
             .ok();
         if changed != self.seen {
             self.seen = changed;
             self.retries = 5;
         }
-        let missing = [Kind::Mouse, Kind::Keyboard].iter().any(|kind| {
-            !self
-                .running
-                .iter()
-                .any(|((k, _), task)| k == kind && !task.is_finished())
-        });
-        if self.retries == 0 && !missing {
-            return;
-        }
+
+        let missing = [Kind::Mouse, Kind::Keyboard, Kind::Touchpad]
+            .iter()
+            .any(|kind| {
+                !self.running.iter().any(|((running_kind, _), task)| {
+                    running_kind == kind && !task.is_finished()
+                })
+            });
+        if self.retries == 0 && !missing { return; }
         self.retries = self.retries.saturating_sub(1);
         self.scan();
     }
 
-    /// Note a lost reader so that its replacement is looked for.
     pub fn lost(&mut self) {
         self.retries = 5;
     }
 
     pub fn scan(&mut self) {
         self.running.retain(|_, task| !task.is_finished());
-        let mice = self
-            .mice
-            .clone()
-            .map(|p| vec![p])
+
+        let mice = self.mice.clone().map(|path| vec![path])
             .unwrap_or_else(manguesechee_input::find_all_mice);
-        let keyboards = self
-            .keyboards
-            .clone()
-            .map(|p| vec![p])
+        let keyboards = self.keyboards.clone().map(|path| vec![path])
             .unwrap_or_else(manguesechee_input::find_all_keyboards);
-        let paths = mice
-            .into_iter()
-            .map(|p| (Kind::Mouse, p))
-            .chain(keyboards.into_iter().map(|p| (Kind::Keyboard, p)));
+
+        let paths = mice.into_iter().map(|path| (Kind::Mouse, path))
+            .chain(keyboards.into_iter().map(|path| (Kind::Keyboard, path)))
+            .chain(std::iter::once((Kind::Touchpad, PathBuf::from("/dev/input"))));
+
         for (kind, path) in paths {
             let key = (kind, path);
-            if self.running.contains_key(&key) {
-                continue;
-            }
+            if self.running.contains_key(&key) { continue; }
             self.next_id += 1;
-            let (id, links) = (self.next_id, self.links.clone());
+            let id = self.next_id;
+            let links = self.links.clone();
             let task = match kind {
-                Kind::Mouse => MouseCapture::open_with_settings(&key.1, self.touchpad_settings)
-                    .map(|d| spawn_reader(id, kind, d, links)),
-                Kind::Keyboard => {
-                    KeyboardCapture::open(&key.1).map(|d| spawn_reader(id, kind, d, links))
-                }
+                Kind::Mouse => MouseCapture::open(&key.1)
+                    .map(|device| ReaderHandle::Async(spawn_reader(id, kind, device, links))),
+                Kind::Keyboard => KeyboardCapture::open(&key.1)
+                    .map(|device| ReaderHandle::Async(spawn_reader(id, kind, device, links))),
+                Kind::Touchpad => spawn_touchpad_reader(id, links, self.touchpad_settings)
+                    .map(ReaderHandle::Touchpad),
             };
             match task {
-                Ok(task) => {
-                    self.running.insert(key, task);
-                }
-                Err(e) => warn!("{kind:?} {}: {e:#}", key.1.display()),
+                Ok(task) => { self.running.insert(key, task); }
+                Err(error) => warn!("{kind:?} {}: {error:#}", key.1.display()),
             }
         }
     }
 }
 
-/// Dropping a `JoinHandle` detaches its task: without this an idle reader keeps
-/// its device open and later grabs it against the next group's reader.
 impl Drop for Group {
     fn drop(&mut self) {
-        self.running.values().for_each(JoinHandle::abort);
+        for reader in self.running.values_mut() {
+            if let ReaderHandle::Async(task) = reader { task.abort(); }
+        }
+        // TouchpadReader's Drop signals and joins its thread, which releases
+        // EVIOCGRAB and closes the libinput context before teardown completes.
     }
 }
 
@@ -293,10 +418,7 @@ mod tests {
 
     impl Device for Fake {
         async fn next_event(&mut self) -> anyhow::Result<InputEvent> {
-            self.input
-                .recv()
-                .await
-                .ok_or_else(|| anyhow::anyhow!("unplugged"))
+            self.input.recv().await.ok_or_else(|| anyhow::anyhow!("unplugged"))
         }
         fn set_grab(&mut self, grab: bool) -> anyhow::Result<()> {
             anyhow::ensure!(!(grab && self.refuse), "busy");
@@ -315,53 +437,35 @@ mod tests {
         let (events, events_rx) = mpsc::channel(1);
         let (reports, reports_rx) = mpsc::unbounded_channel();
         let (grab_tx, grab) = watch::channel(0);
-        let links = Links {
-            events,
-            reports,
-            grab,
-        };
-        (links, grab_tx, reports_rx, events_rx)
+        (Links { events, reports, grab }, grab_tx, reports_rx, events_rx)
     }
 
     #[tokio::test]
     async fn a_saturated_queue_does_not_delay_grab_changes_or_loss() {
         let (links, grab, mut reports, _events) = links();
         let (input, rx) = mpsc::channel(8);
-        let fake = Fake {
-            input: rx,
-            refuse: false,
-        };
+        let fake = Fake { input: rx, refuse: false };
         spawn_reader(7, Kind::Keyboard, fake, links);
         assert!(matches!(reports.recv().await, Some(Report::Ready { .. })));
-        // The second event blocks on the full queue, which nobody drains.
         for _ in 0..2 {
-            input
-                .send(InputEvent::MouseMove { dx: 1, dy: 0 })
-                .await
-                .unwrap();
+            input.send(InputEvent::MouseMove { dx: 1, dy: 0 }).await.unwrap();
         }
         tokio::task::yield_now().await;
         grab.send_replace(3);
         assert!(matches!(
             reports.recv().await,
-            Some(Report::Grabbed {
-                device: 7,
-                epoch: 3
-            })
+            Some(Report::Grabbed { device: 7, epoch: 3 })
         ));
     }
 
     #[tokio::test]
-    async fn dropping_the_group_closes_idle_devices() {
+    async fn dropping_the_group_closes_idle_evdev_readers() {
         let (links, _grab, _reports, _events) = links();
         let (input, rx) = mpsc::channel(1);
-        let fake = Fake {
-            input: rx,
-            refuse: false,
-        };
+        let fake = Fake { input: rx, refuse: false };
         let mut group = Group::new(links.grab.clone(), None, None);
         let task = spawn_reader(1, Kind::Mouse, fake, links);
-        group.running.insert((Kind::Mouse, PathBuf::new()), task);
+        group.running.insert((Kind::Mouse, PathBuf::new()), ReaderHandle::Async(task));
         drop(group);
         input.closed().await;
     }
@@ -370,20 +474,15 @@ mod tests {
     async fn refused_grab_and_unplug_end_the_reader() {
         let (links, grab, mut reports, _events) = links();
         let (_input, rx) = mpsc::channel(1);
-        let fake = Fake {
-            input: rx,
-            refuse: true,
-        };
+        let fake = Fake { input: rx, refuse: true };
         let task = spawn_reader(1, Kind::Mouse, fake, links.clone());
         let (unplug, rx) = mpsc::channel(1);
-        let fake = Fake {
-            input: rx,
-            refuse: false,
-        };
+        let fake = Fake { input: rx, refuse: false };
         spawn_reader(2, Kind::Keyboard, fake, links);
         drop(unplug);
         grab.send_replace(1);
         task.await.unwrap();
+
         let mut lost = Vec::new();
         while lost.len() < 2 {
             if let Some(Report::Lost { device, .. }) = reports.recv().await {

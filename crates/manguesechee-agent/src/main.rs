@@ -32,7 +32,7 @@ use anyhow::Context;
 use manguesechee_core::config;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tracing::info;
+use tracing::{info, warn};
 
 #[derive(Debug, Clone)]
 struct AgentIdentity {
@@ -58,6 +58,12 @@ async fn main() -> anyhow::Result<()> {
     // One agent per user: taken before anything is written.
     let _pid_guard = ipc_server::PidGuard::acquire()?;
     let cfg = config::ensure_default().context("load config")?;
+    if cfg.input.touchpad_sensitivity != 1.0 || cfg.input.touchpad_hysteresis != 1.0 {
+        warn!(
+            "input.touchpad_sensitivity and input.touchpad_hysteresis are deprecated and ignored; \
+             libinput now owns touchpad motion normalization and hysteresis"
+        );
+    }
     let args: Vec<String> = std::env::args().collect();
     let opts = parse_args(&args, &cfg)?;
 

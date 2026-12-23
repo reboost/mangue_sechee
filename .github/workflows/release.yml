@@ -32,7 +32,7 @@ jobs:
               apt-get update
               apt-get install -y --no-install-recommends \
                 binutils build-essential ca-certificates curl dpkg-dev file \
-                libfontconfig1-dev libxkbcommon-dev pkg-config rpm tar gzip jq
+                libfontconfig1-dev libxkbcommon-dev libinput-dev pkg-config rpm tar gzip jq
 
               useradd --create-home --uid 1001 --shell /bin/bash builder
               chown -R builder:builder /workspace
@@ -152,7 +152,7 @@ jobs:
             bash -euo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
-              apt-get install -y --no-install-recommends libc-bin libgcc-s1 libstdc++6 libfontconfig1 libxkbcommon0
+              apt-get install -y --no-install-recommends libc-bin libgcc-s1 libstdc++6 libfontconfig1 libxkbcommon0 libinput10
               bundle="$(find /artifacts -maxdepth 1 -name "*.tar.gz" -print -quit)"
               test -n "$bundle"
               mkdir -p /tmp/manguesechee

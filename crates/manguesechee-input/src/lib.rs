@@ -2,13 +2,15 @@ pub mod backend;
 pub mod capture;
 pub mod hotkeys;
 pub mod injection;
+pub mod touchpad;
 pub mod uinput;
 pub mod wayland;
 
 pub use capture::{
-    find_all_keyboards, find_all_mice, find_keyboard, find_mouse, KeyboardCapture, MouseCapture,
-    TouchpadSettings,
+    find_all_keyboards, find_all_mice, find_keyboard, find_mouse, is_touchpad_device,
+    KeyboardCapture, MouseCapture,
 };
 pub use hotkeys::{HotkeyAction, HotkeyCombo, HotkeyMatcher};
+pub use touchpad::TouchpadCapture;
 pub use uinput::{KeyboardInjector, MouseInjector};
 pub use wayland::{detect_screen_size, try_detect_screen_size};

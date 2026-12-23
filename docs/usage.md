@@ -262,8 +262,21 @@ switch_delay_ms = 150
 corner_deadzone_px = 50
 cursor_locked = false
 edge_velocity_threshold = 0
-touchpad_sensitivity = 1.0
-touchpad_hysteresis = 1.0
+
+[input.touchpad]
+# All options are optional. Omit an option to keep libinput's device default.
+# tap_to_click = true
+# tap_button_map = "left-right-middle"
+# natural_scroll = true
+# scroll_method = "two-finger"
+# click_method = "clickfinger"
+# clickfinger_button_map = "left-right-middle"
+# disable_while_typing = true
+# tap_drag = true
+# tap_drag_lock = "timeout"
+# middle_button_emulation = false
+# left_handed = false
+# scroll_button = 274
 
 [clipboard]
 enabled = true
@@ -283,14 +296,11 @@ emergency_escape = "Ctrl+Alt+Escape"
 ```
 
 - **Network** — TLS 1.3 is mandatory. Legacy `tls = false` settings have no effect and the agent rejects `manguesechee-cli tls off`. If you change the port, update peer addresses and firewall rules.
-- **Input** — `enabled = false` (**Receive only** in the app) skips automatic outgoing connections at startup and reverse connections to incoming controllers. The agent still listens for incoming connections, and a manual `connect` still works. To select specific devices, set `mouse_device` or `keyboard_device` to an input device path in `[input]`. Touchpad tuning is TOML-only: `touchpad_sensitivity` multiplies normalized physical movement (1.0 is the baseline; 0.5 is slower), while `touchpad_hysteresis` multiplies libinput's per-axis half-resolution noise margin (1.0 matches libinput, 0 disables filtering, values above 1 filter more). Sensitivity is bounded to 0.1–4.0 and hysteresis to 0–4.0. These settings do not affect relative USB/Bluetooth mice. The default `switch_delay_ms = 150` with `edge_velocity_threshold = 0` disables single-event flick switching and requires a short edge dwell instead.
-For the second tuning pass, change only these values in the existing `[input]` section and restart the agent. For example, a slower pointer with stronger noise rejection:
-
-```toml
-[input]
-touchpad_sensitivity = 0.7
-touchpad_hysteresis = 1.5
-```
+- **Input** — `enabled = false` (**Receive only** in the app) skips automatic outgoing connections at startup and reverse connections to incoming controllers. The agent still listens for incoming connections, and a manual `connect` still works. `mouse_device` and `keyboard_device` select raw evdev devices. Ordinary relative USB/Bluetooth mice and keyboards remain on that path; physical touchpads are detected automatically by libinput's udev seat context on the controller.
+- **Touchpad** — Every option in `[input.touchpad]` is optional. Omitted values are not set by Manguesechee, so libinput keeps each device's hardware-dependent defaults and quirks. Available overrides are `tap_to_click`, `tap_button_map` (`left-right-middle` or `left-middle-right`), `natural_scroll`, `scroll_method` (`none`, `two-finger`, `edge`, `on-button-down`), `scroll_button` (Linux input-event button code used with `on-button-down`), `click_method` (`button-areas` or `clickfinger`), `clickfinger_button_map`, `disable_while_typing`, `tap_drag`, `tap_drag_lock` (`disabled`, `timeout`, `sticky`), `middle_button_emulation`, and `left_handed`. A device may not support every option; libinput rejects unsupported overrides and Manguesechee logs a warning without changing that device's remaining defaults. Tap-to-click and natural scrolling are not forced on: omit them to preserve native defaults. All detected touchpads share this section; per-device configuration is intentionally deferred.
+- **Disable while typing limitation** — libinput's DWT option is applied to each touchpad and works when the libinput seat receives keyboard activity. During remote forwarding, Manguesechee's existing raw evdev keyboard reader holds an exclusive `EVIOCGRAB`; that intentionally prevents libinput's separate keyboard handle from seeing those keystrokes. Consequently, do not rely on libinput DWT to suppress touchpad movement while remote typing is active. The setting remains useful in local-control mode; full remote DWT would require a coordinated keyboard-activity bridge without replacing the existing raw keyboard path.
+- **Legacy touchpad tuning** — Existing `touchpad_sensitivity` and `touchpad_hysteresis` values under `[input]` still load, and non-default values are retained when old configuration files are saved, but both fields are deprecated and ignored. Their raw-evdev meaning is not reinterpreted and there is no second legacy gesture engine. Remove them after migrating to `[input.touchpad]`; libinput now owns touchpad motion normalization, acceleration and hysteresis.
+- **Mouse and switching** — Touchpad settings never change ordinary mouse behavior. The default `switch_delay_ms = 150` with `edge_velocity_threshold = 0` disables single-event flick switching and requires a short edge dwell instead.
 
 - **Screen** — The agent uses detected dimensions when available and falls back to `[screen]`. A standalone agent accepts `--width` and `--height` to override detection.
 - **Hotkeys** — The configurable bindings affect the controller. The built-in **Ctrl+Alt+Escape** remains available even if you change `emergency_escape`.

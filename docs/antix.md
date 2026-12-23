@@ -18,7 +18,7 @@ Install runtime libraries and Wayland clipboard tools if missing:
 
 ```sh
 sudo apt update
-sudo apt install --no-install-recommends libgcc-s1 libstdc++6 libfontconfig1 libxkbcommon0 wl-clipboard
+sudo apt install --no-install-recommends libgcc-s1 libstdc++6 libfontconfig1 libxkbcommon0 libinput10 wl-clipboard
 ```
 
 Install for the desktop account:
@@ -37,7 +37,7 @@ The script installs binaries and a dedicated eudev rule. It does not install Rus
 
 ## 2. Input permissions
 
-The rule is independent of logind ACLs:
+The agent uses libinput's udev backend on the desktop seat (normally `seat0`); eudev supplies device discovery and `libinput10` is required at runtime. Touchpads are detected automatically and need no per-device Sway setting. The rule is independent of logind ACLs:
 
 - `/dev/input/event*`: `root:input`, mode `0660`
 - `/dev/uinput`: `root:uinput`, mode `0660`

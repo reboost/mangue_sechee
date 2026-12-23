@@ -12,3 +12,5 @@ anyhow            = { workspace = true }
 tracing           = { workspace = true }
 tokio             = { workspace = true }
 evdev             = { workspace = true }
+input             = { workspace = true }
+libc              = { workspace = true }

@@ -3046,6 +3046,8 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "evdev",
+ "input",
+ "libc",
  "manguesechee-core",
  "thiserror 2.0.20",
  "tokio",

@@ -6,7 +6,7 @@ use manguesechee_core::{
     events::InputEvent,
     protocol::{Edge, Message},
 };
-use manguesechee_input::{HotkeyAction, HotkeyMatcher, TouchpadSettings};
+use manguesechee_input::{HotkeyAction, HotkeyMatcher};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -417,10 +417,7 @@ pub fn spawn(opts: &Opts, cfg: &config::Config, state: SharedState) -> Control {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mouse = opts.mouse_path.clone();
     let keyboard = opts.keyboard_path.clone();
-    let touchpad_settings = TouchpadSettings::new(
-        cfg.input.touchpad_sensitivity,
-        cfg.input.touchpad_hysteresis,
-    );
+    let touchpad_settings = cfg.input.touchpad;
     let edge = EdgeDetector::new(opts.screen_width.max(1), opts.screen_height.max(1))
         .with_settings(
             cfg.input.corner_deadzone_px,

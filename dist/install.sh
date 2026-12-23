@@ -65,7 +65,7 @@ case "$FORMAT" in
   deb)
     # APT keeps usable indexes when an unrelated repository is temporarily unreachable.
     apt-get update
-    packages=(build-essential dpkg pkg-config libxkbcommon-dev wl-clipboard xclip libnotify-bin acl ca-certificates)
+    packages=(build-essential dpkg pkg-config libxkbcommon-dev libinput-dev wl-clipboard xclip libnotify-bin acl ca-certificates)
     if apt-cache show libfontconfig-dev >/dev/null 2>&1; then
       packages+=(libfontconfig-dev)
     else
@@ -85,6 +85,9 @@ case "$FORMAT" in
     fi
     if ! pkg-config --exists xkbcommon 2>/dev/null; then
       dnf install -y libxkbcommon-devel 2>/dev/null || true
+    fi
+    if ! pkg-config --exists libinput 2>/dev/null; then
+      dnf install -y libinput-devel 2>/dev/null || true
     fi
     if ! command -v notify-send &>/dev/null; then
       echo "==> Installing notification tool (notify-send)…"

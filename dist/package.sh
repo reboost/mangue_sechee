@@ -134,7 +134,7 @@ Package: manguesechee
 Version: $VERSION
 Architecture: $ARCH_DEB
 Maintainer: $MAINTAINER
-Depends: libc6, libgcc-s1, libfontconfig1, libxkbcommon0
+Depends: libc6, libgcc-s1, libfontconfig1, libxkbcommon0, libinput10
 Recommends: wl-clipboard, xclip, libnotify-bin
 Description: $DESCRIPTION
 Homepage: $URL
@@ -191,7 +191,7 @@ Summary:        $DESCRIPTION
 License:        $LICENSE
 URL:            $URL
 BuildArch:      $ARCH_RPM
-Recommends:     wl-clipboard, xclip, libnotify
+Requires:       libinput\nRecommends:     wl-clipboard, xclip, libnotify
 
 %description
 $DESCRIPTION
