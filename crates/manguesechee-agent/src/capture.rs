@@ -7,13 +7,13 @@
 use anyhow::Context;
 use manguesechee_core::config::TouchpadConfig;
 use manguesechee_core::events::{InputEvent, KeyCode};
-use manguesechee_input::{KeyboardCapture, MouseCapture, TouchpadCapture};
+use manguesechee_input::{KeyboardCapture, MouseCapture, TimedInputEvent, TouchpadCapture};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tracing::warn;
@@ -235,15 +235,44 @@ fn spawn_touchpad_reader(
     })
 }
 
+#[derive(Default)]
+struct EventPacer {
+    last_source_usec: Option<u64>,
+    last_sent_at: Option<Instant>,
+}
+
+impl EventPacer {
+    fn delay_before(&self, source_usec: u64, now: Instant) -> Duration {
+        let (Some(previous_usec), Some(previous_sent_at)) =
+            (self.last_source_usec, self.last_sent_at)
+        else {
+            return Duration::ZERO;
+        };
+        Duration::from_micros(source_usec.saturating_sub(previous_usec))
+            .saturating_sub(now.saturating_duration_since(previous_sent_at))
+    }
+
+    fn record_sent(&mut self, source_usec: u64, sent_at: Instant) {
+        self.last_source_usec = Some(source_usec);
+        self.last_sent_at = Some(sent_at);
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 fn apply_touchpad_epoch(
     id: u64,
     touchpad: &mut TouchpadCapture,
     grab: &mut watch::Receiver<u64>,
-    pending: &mut VecDeque<InputEvent>,
+    pending: &mut VecDeque<TimedInputEvent>,
+    pacer: &mut EventPacer,
     reports: &mpsc::UnboundedSender<Report>,
 ) -> anyhow::Result<()> {
     let epoch = *grab.borrow_and_update();
     pending.clear();
+    pacer.reset();
     touchpad.set_grab(epoch > 0)?;
     if epoch > 0 {
         let _ = reports.send(Report::Grabbed { device: id, epoch });
@@ -266,31 +295,47 @@ fn run_touchpad_reader(
     let _ = touchpad.dispatch()?;
 
     let mut pending = VecDeque::new();
+    let mut pacer = EventPacer::default();
     let epoch = *grab.borrow_and_update();
     touchpad.set_grab(epoch > 0)?;
     if epoch > 0 {
         let _ = reports.send(Report::Grabbed { device: id, epoch });
     }
 
-    loop {
+    'reader: loop {
         if stop.load(Ordering::Acquire) || events.is_closed() {
             break;
         }
 
         match grab.has_changed() {
-            Ok(true) => apply_touchpad_epoch(id, &mut touchpad, grab, &mut pending, reports)?,
+            Ok(true) => apply_touchpad_epoch(
+                id,
+                &mut touchpad,
+                grab,
+                &mut pending,
+                &mut pacer,
+                reports,
+            )?,
             Ok(false) => {}
             Err(_) => break,
         }
 
-        while let Some(event) = pending.pop_front() {
-            match events.try_reserve() {
-                Ok(permit) => permit.send((id, event)),
-                Err(_) => {
-                    pending.push_front(event);
-                    break;
-                }
+        while let Some(event) = pending.front() {
+            let delay = pacer.delay_before(event.time_usec, Instant::now());
+            if !delay.is_zero() {
+                // Check stop and ownership transitions every 2 ms while
+                // replaying events that arrived in one libinput dispatch.
+                std::thread::sleep(delay.min(Duration::from_millis(2)));
+                continue 'reader;
             }
+
+            let permit = match events.try_reserve() {
+                Ok(permit) => permit,
+                Err(_) => break,
+            };
+            let event = pending.pop_front().expect("pending event exists");
+            permit.send((id, event.event));
+            pacer.record_sent(event.time_usec, Instant::now());
         }
         if !pending.is_empty() {
             std::thread::sleep(Duration::from_millis(2));
@@ -317,7 +362,14 @@ fn run_touchpad_reader(
         // Prefer a pending ownership transition over dispatching queued input.
         match grab.has_changed() {
             Ok(true) => {
-                apply_touchpad_epoch(id, &mut touchpad, grab, &mut pending, reports)?;
+                apply_touchpad_epoch(
+                    id,
+                    &mut touchpad,
+                    grab,
+                    &mut pending,
+                    &mut pacer,
+                    reports,
+                )?;
                 continue;
             }
             Ok(false) => {}
@@ -586,5 +638,74 @@ mod tests {
         }
         lost.sort_unstable();
         assert_eq!(lost, [1, 2]);
+    }
+}
+
+#[cfg(test)]
+mod event_pacer_tests {
+    use super::*;
+
+    #[test]
+    fn preserves_source_intervals_when_events_are_batched() {
+        let start = Instant::now();
+        let mut pacer = EventPacer::default();
+
+        assert_eq!(pacer.delay_before(1_000, start), Duration::ZERO);
+        pacer.record_sent(1_000, start);
+
+        assert_eq!(
+            pacer.delay_before(21_000, start),
+            Duration::from_millis(20)
+        );
+        assert_eq!(
+            pacer.delay_before(21_000, start + Duration::from_millis(7)),
+            Duration::from_millis(13)
+        );
+        assert_eq!(
+            pacer.delay_before(21_000, start + Duration::from_millis(25)),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn elapsed_source_intervals_are_not_replayed() {
+        let start = Instant::now();
+        let mut pacer = EventPacer::default();
+        pacer.record_sent(1_000, start);
+
+        assert_eq!(
+            pacer.delay_before(21_000, start + Duration::from_millis(25)),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn non_monotonic_source_timestamps_do_not_add_a_delay() {
+        let start = Instant::now();
+        let mut pacer = EventPacer::default();
+        pacer.record_sent(21_000, start);
+
+        assert_eq!(
+            pacer.delay_before(1_000, start),
+            Duration::ZERO
+        );
+        pacer.record_sent(1_000, start);
+        assert_eq!(
+            pacer.delay_before(22_000, start),
+            Duration::from_millis(21)
+        );
+    }
+
+    #[test]
+    fn reset_discards_previous_event_timing() {
+        let start = Instant::now();
+        let mut pacer = EventPacer::default();
+        pacer.record_sent(1_000, start);
+        pacer.reset();
+
+        assert_eq!(
+            pacer.delay_before(21_000, start),
+            Duration::ZERO
+        );
     }
 }

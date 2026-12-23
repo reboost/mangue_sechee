@@ -11,6 +11,6 @@ pub use capture::{
     KeyboardCapture, MouseCapture,
 };
 pub use hotkeys::{HotkeyAction, HotkeyCombo, HotkeyMatcher};
-pub use touchpad::TouchpadCapture;
+pub use touchpad::{TimedInputEvent, TouchpadCapture};
 pub use uinput::{KeyboardInjector, MouseInjector};
 pub use wayland::{detect_screen_size, try_detect_screen_size};

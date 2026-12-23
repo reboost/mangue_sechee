@@ -171,6 +171,7 @@ mod tests {
     fn input_defaults_preserve_libinput_touchpad_hardware_defaults() {
         let input: InputConfig = toml::from_str("enabled = true").unwrap();
         assert_eq!(input.touchpad, TouchpadConfig::default());
+        assert_eq!(input.touchpad.motion_scale, None);
         assert_eq!(input.touchpad_sensitivity, 1.0);
         assert_eq!(input.touchpad_hysteresis, 1.0);
         assert_eq!(input.switch_delay_ms, 150);
@@ -190,6 +191,7 @@ mod tests {
             [input]
             enabled = true
             [input.touchpad]
+            motion_scale = 1.5
             tap_to_click = true
             tap_button_map = "left-middle-right"
             natural_scroll = true
@@ -206,6 +208,7 @@ mod tests {
         .unwrap();
 
         let options = cfg.input.touchpad;
+        assert_eq!(options.motion_scale, Some(1.5));
         assert_eq!(options.tap_to_click, Some(true));
         assert_eq!(
             options.tap_button_map,
@@ -449,9 +452,12 @@ pub enum TouchpadTapDragLock {
 
 /// Optional libinput touchpad overrides. None preserves the device's native
 /// defaults, including hardware-specific behavior and unsupported features.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TouchpadConfig {
+    /// Multiplier for unaccelerated touchpad deltas before peer-side pointer acceleration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub motion_scale: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tap_to_click: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
