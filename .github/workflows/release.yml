@@ -89,8 +89,9 @@ jobs:
               builder rpm -qpl dist/*.rpm
               bundle="$(find dist -maxdepth 1 -name '*-linux-x86_64-glibc2.35.tar.gz' -print -quit)"
               test -n "$bundle"
+              bundle_listing="$(tar -tzf "$bundle")"
               for path in bin/manguesechee-agent bin/manguesechee-cli bin/manguesechee-ui install-antix.sh share/udev/rules.d/70-manguesechee.rules; do
-                tar -tzf "$bundle" | grep -q "/$path$"
+                grep -Eq "/$path$" <<<"$bundle_listing"
               done
 
               {
