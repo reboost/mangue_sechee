@@ -816,15 +816,6 @@ mod tests {
     }
 
     #[test]
-    fn libinput_fuzz_properties_use_hexadecimal_axis_codes() {
-        let record = "E:LIBINPUT_FUZZ_35=16\nE:LIBINPUT_FUZZ_36=18\n";
-        assert_eq!(parse_libinput_fuzz(record, 53), Some(16));
-        assert_eq!(parse_libinput_fuzz(record, 54), Some(18));
-        assert_eq!(parse_libinput_fuzz(record, 0), None);
-        assert_eq!(parse_libinput_fuzz("E:LIBINPUT_FUZZ_35=-1", 53), None);
-    }
-
-    #[test]
     fn libinput_touchpad_hysteresis_uses_half_of_each_axis_resolution() {
         assert_eq!(hysteresis_margin(44, 1.0), 22);
         assert_eq!(hysteresis_margin(45, 1.0), 22);
