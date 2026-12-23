@@ -1,70 +1,119 @@
 name: Release
 
 on:
+  pull_request:
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-and-release:
-    name: Build & Package (.deb / .rpm)
-    runs-on: ubuntu-latest
-
+  build:
+    name: Build Linux packages and shared bundle (glibc 2.35)
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository
+      - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install build dependencies
+      - name: Build and test in Ubuntu 22.04 userspace
+        shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libfontconfig1-dev \
-            libxkbcommon-dev \
-            dpkg \
-            rpm
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            --env GITHUB_REF \
+            --env GITHUB_REF_NAME \
+            ubuntu:22.04 \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                binutils build-essential ca-certificates curl dpkg-dev file \
+                libfontconfig1-dev libxkbcommon-dev pkg-config rpm tar gzip jq
 
-      - name: Verify that the tag matches every declared version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          source dist/platform.sh
-          crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].version' | sort -u)
-          if [[ "v$package_version" != "$GITHUB_REF_NAME" || "$crates" != "$package_version" ]]; then
-            echo "tag $GITHUB_REF_NAME, package $package_version, crates $crates" >&2
-            exit 1
-          fi
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --profile minimal --default-toolchain 1.92.0 --component rustfmt
+              export PATH="/root/.cargo/bin:$PATH"
 
-      - name: Test the released commit
-        run: XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" cargo test --workspace --locked
+              rustc --version
+              cargo --version
+              cargo fmt --all -- --check
+              XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+                cargo test --workspace --locked
+              cargo build --release --workspace --locked
 
-      - name: Make scripts executable
-        run: chmod +x dist/*.sh
+              if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+                source dist/platform.sh
+                crates="$(cargo metadata --no-deps --format-version 1 | jq -r ".packages[].version" | sort -u)"
+                if [[ "v$package_version" != "$GITHUB_REF_NAME" || "$crates" != "$package_version" ]]; then
+                  echo "tag $GITHUB_REF_NAME, package $package_version, crates $crates" >&2
+                  exit 1
+                fi
+              fi
 
-      - name: Build Debian package (.deb)
-        run: ./dist/package.sh --deb
+              MANGUESECHEE_SKIP_BUILD=1 ./dist/package.sh --deb
+              MANGUESECHEE_SKIP_BUILD=1 ./dist/package.sh --rpm
+              ./dist/bundle.sh "$PWD/dist"
+              ./dist/check-glibc.sh 2.35 \
+                target/release/manguesechee-agent \
+                target/release/manguesechee-cli \
+                target/release/manguesechee-ui
 
-      - name: Build RedHat package (.rpm)
-        run: ./dist/package.sh --rpm
+              dpkg-deb --info dist/*.deb
+              rpm -qpl dist/*.rpm
 
-      - name: Inspect generated artifacts
-        run: |
-          find dist -maxdepth 2 -type f \( -name "*.deb" -o -name "*.rpm" \) -exec ls -lh {} +
+              {
+                echo "Build userspace: Ubuntu 22.04"
+                echo "Architecture: $(uname -m)"
+                echo "GLIBC baseline: 2.35"
+                rustc --version
+                cargo --version
+                for binary in target/release/manguesechee-agent target/release/manguesechee-cli target/release/manguesechee-ui; do
+                  echo
+                  echo "[$binary]"
+                  readelf -W --version-info "$binary" | grep -oE "GLIBC_[0-9]+(\.[0-9]+)*" | sort -Vu | tail -n 1 || true
+                  ldd "$binary"
+                done
+              } > dist/BUILD-INFO.txt
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
+              (cd dist && sha256sum *.deb *.rpm *.tar.gz > SHA256SUMS)
+              test -s dist/SHA256SUMS
+            '
+
+      - name: Upload downloadable build assets
+        uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: release-assets
+          path: |
             dist/*.deb
             dist/*.rpm
-            dist/*/*.rpm
+            dist/*.tar.gz
+            dist/BUILD-INFO.txt
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download build assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
           generate_release_notes: true
           draft: false
           prerelease: false

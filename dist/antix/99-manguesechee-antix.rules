@@ -1,0 +1,6 @@
+# Manguesechee permissions for eudev/udev without logind ACLs.
+# Physical input capture (controller role).
+SUBSYSTEM=="input", KERNEL=="event*", MODE="0660", GROUP="input"
+
+# Virtual input injection (controlled role or bidirectional setup).
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", MODE="0660", GROUP="uinput"
