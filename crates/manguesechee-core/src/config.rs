@@ -195,7 +195,6 @@ mod tests {
             natural_scroll = true
             scroll_method = "two-finger"
             click_method = "clickfinger"
-            clickfinger_button_map = "left-right-middle"
             disable_while_typing = false
             tap_drag = true
             tap_drag_lock = "timeout"
@@ -215,10 +214,6 @@ mod tests {
         assert_eq!(options.natural_scroll, Some(true));
         assert_eq!(options.scroll_method, Some(TouchpadScrollMethod::TwoFinger));
         assert_eq!(options.click_method, Some(TouchpadClickMethod::Clickfinger));
-        assert_eq!(
-            options.clickfinger_button_map,
-            Some(TouchpadClickfingerButtonMap::LeftRightMiddle)
-        );
         assert_eq!(options.disable_while_typing, Some(false));
         assert_eq!(options.tap_drag, Some(true));
         assert_eq!(options.tap_drag_lock, Some(TouchpadTapDragLock::Timeout));
@@ -431,13 +426,6 @@ pub enum TouchpadTapButtonMap {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum TouchpadClickfingerButtonMap {
-    LeftRightMiddle,
-    LeftMiddleRight,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum TouchpadClickMethod {
     ButtonAreas,
     Clickfinger,
@@ -457,7 +445,6 @@ pub enum TouchpadScrollMethod {
 pub enum TouchpadTapDragLock {
     Disabled,
     Timeout,
-    Sticky,
 }
 
 /// Optional libinput touchpad overrides. None preserves the device's native
@@ -482,8 +469,6 @@ pub struct TouchpadConfig {
     pub scroll_button: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub click_method: Option<TouchpadClickMethod>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub clickfinger_button_map: Option<TouchpadClickfingerButtonMap>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disable_while_typing: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

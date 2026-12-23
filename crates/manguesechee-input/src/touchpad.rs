@@ -10,12 +10,12 @@ use input::event::device::DeviceEvent;
 use input::event::pointer::{Axis, ButtonState, PointerEvent, PointerScrollEvent};
 use input::event::{Event, EventTrait};
 use input::{
-    ClickMethod, ClickfingerButtonMap, DeviceCapability, DragLockState, Libinput,
-    LibinputInterface, ScrollMethod, TapButtonMap,
+    ClickMethod, DeviceCapability, DragLockState, Libinput, LibinputInterface, ScrollMethod,
+    TapButtonMap,
 };
 use manguesechee_core::config::{
-    TouchpadClickMethod, TouchpadClickfingerButtonMap, TouchpadConfig, TouchpadScrollMethod,
-    TouchpadTapButtonMap, TouchpadTapDragLock,
+    TouchpadClickMethod, TouchpadConfig, TouchpadScrollMethod, TouchpadTapButtonMap,
+    TouchpadTapDragLock,
 };
 use manguesechee_core::events::{InputEvent, MouseButton};
 use std::collections::{HashMap, HashSet};
@@ -297,7 +297,6 @@ fn apply_settings(device: &mut input::Device, settings: &TouchpadConfig) {
         let lock = match lock {
             TouchpadTapDragLock::Disabled => DragLockState::Disabled,
             TouchpadTapDragLock::Timeout => DragLockState::EnabledTimeout,
-            TouchpadTapDragLock::Sticky => DragLockState::EnabledSticky,
         };
         log_config_result(
             &name,
@@ -313,17 +312,6 @@ fn apply_settings(device: &mut input::Device, settings: &TouchpadConfig) {
         );
     }
 
-    if let Some(map) = settings.clickfinger_button_map {
-        let map = match map {
-            TouchpadClickfingerButtonMap::LeftRightMiddle => ClickfingerButtonMap::LeftRightMiddle,
-            TouchpadClickfingerButtonMap::LeftMiddleRight => ClickfingerButtonMap::LeftMiddleRight,
-        };
-        log_config_result(
-            &name,
-            "clickfinger_button_map",
-            device.config_click_clickfinger_set_button_map(map),
-        );
-    }
     if let Some(method) = settings.click_method {
         let method = match method {
             TouchpadClickMethod::ButtonAreas => ClickMethod::ButtonAreas,
