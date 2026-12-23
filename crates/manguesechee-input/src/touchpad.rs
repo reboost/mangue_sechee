@@ -551,7 +551,10 @@ fn effective_motion_scale(settings: &TouchpadConfig) -> f64 {
     match settings.motion_scale {
         Some(value) if value.is_finite() && value > 0.0 => value as f64,
         Some(value) => {
-            warn!(motion_scale = value, "invalid touchpad motion_scale; using 1.0");
+            warn!(
+                motion_scale = value,
+                "invalid touchpad motion_scale; using 1.0"
+            );
             1.0
         }
         None => 1.0,
@@ -571,11 +574,7 @@ impl TouchpadCapture {
             .map_err(|_| anyhow!("libinput could not assign desktop input seat {seat}"))?;
 
         let motion_scale = effective_motion_scale(&settings);
-        info!(
-            seat,
-            motion_scale,
-            "libinput udev touchpad context initialized"
-        );
+        info!(seat, motion_scale, "libinput udev touchpad context initialized");
         Ok(Self {
             input,
             handles,
