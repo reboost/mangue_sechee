@@ -165,6 +165,7 @@ pub struct Group {
     links: Links,
     mice: Option<PathBuf>,
     keyboards: Option<PathBuf>,
+    touchpad_settings: manguesechee_input::TouchpadSettings,
     running: HashMap<(Kind, PathBuf), JoinHandle<()>>,
     next_id: u64,
     seen: Option<SystemTime>,
@@ -190,11 +191,20 @@ impl Group {
             },
             mice,
             keyboards,
+            touchpad_settings: manguesechee_input::TouchpadSettings::default(),
             running: HashMap::new(),
             next_id: 0,
             seen: None,
             retries: 0,
         }
+    }
+
+    pub fn with_touchpad_settings(
+        mut self,
+        settings: manguesechee_input::TouchpadSettings,
+    ) -> Self {
+        self.touchpad_settings = settings;
+        self
     }
 
     /// Rescan when devices changed or a kind has no working reader.
@@ -248,7 +258,8 @@ impl Group {
             self.next_id += 1;
             let (id, links) = (self.next_id, self.links.clone());
             let task = match kind {
-                Kind::Mouse => MouseCapture::open(&key.1).map(|d| spawn_reader(id, kind, d, links)),
+                Kind::Mouse => MouseCapture::open_with_settings(&key.1, self.touchpad_settings)
+                    .map(|d| spawn_reader(id, kind, d, links)),
                 Kind::Keyboard => {
                     KeyboardCapture::open(&key.1).map(|d| spawn_reader(id, kind, d, links))
                 }

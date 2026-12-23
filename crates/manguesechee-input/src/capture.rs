@@ -8,40 +8,53 @@ use anyhow::Context;
 use evdev::{AbsoluteAxisType, InputEventKind, Key, PropType, RelativeAxisType};
 use manguesechee_core::events::{InputEvent, KeyCode, MouseButton};
 use std::collections::VecDeque;
-use std::fs;
 use std::path::{Path, PathBuf};
 use tracing::info;
 
-/// The touchpad-specific coordinate handling used by libinput:
-/// udev fuzz margins for hysteresis and per-axis physical resolution.
+/// TOML-configurable touchpad-only tuning. These values never affect relative mice.
 #[derive(Debug, Clone, Copy)]
+pub struct TouchpadSettings {
+    pub sensitivity: f32,
+    pub hysteresis: f32,
+}
+
+impl TouchpadSettings {
+    pub fn new(sensitivity: f32, hysteresis: f32) -> Self {
+        Self {
+            sensitivity: if sensitivity.is_finite() {
+                sensitivity.clamp(0.1, 4.0)
+            } else {
+                1.0
+            },
+            hysteresis: if hysteresis.is_finite() {
+                hysteresis.clamp(0.0, 4.0)
+            } else {
+                1.0
+            },
+        }
+    }
+}
+
+impl Default for TouchpadSettings {
+    fn default() -> Self {
+        Self::new(1.0, 1.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
 struct TouchpadMotionConfig {
     scale_x: f32,
     scale_y: f32,
     margin_x: i32,
     margin_y: i32,
-    hysteresis_enabled: bool,
-}
-
-impl Default for TouchpadMotionConfig {
-    fn default() -> Self {
-        Self {
-            scale_x: 1.0,
-            scale_y: 1.0,
-            margin_x: 0,
-            margin_y: 0,
-            hysteresis_enabled: false,
-        }
-    }
 }
 
 impl TouchpadMotionConfig {
-    fn from_device(device: &evdev::Device, path: &Path) -> Self {
+    fn from_device(device: &evdev::Device, settings: TouchpadSettings) -> Self {
         let Some(axes) = device.supported_absolute_axes() else {
             return Self::default();
         };
-
-        // libinput uses MT position axes when present, otherwise ABS_X/Y.
+        // Match libinput's multitouch path when MT axes are exposed.
         let (x_code, y_code) = if axes.contains(AbsoluteAxisType::ABS_MT_POSITION_X)
             && axes.contains(AbsoluteAxisType::ABS_MT_POSITION_Y)
         {
@@ -59,70 +72,29 @@ impl TouchpadMotionConfig {
             return Self::default();
         };
 
-        // libinput imports LIBINPUT_FUZZ_XX from udev when kernel fuzz is
-        // unset. When kernel fuzz is set, the kernel has already filtered
-        // the stream, so applying it again here would double-filter motion.
-        let x_fuzz = if x_axis.fuzz == 0 {
-            read_libinput_fuzz(path, x_code).unwrap_or(0)
-        } else {
-            0
-        };
-        let y_fuzz = if y_axis.fuzz == 0 {
-            read_libinput_fuzz(path, y_code).unwrap_or(0)
-        } else {
-            0
-        };
-
-        let margin_x = if x_fuzz > 0 {
-            x_fuzz
-        } else {
-            x_axis.resolution.max(0) / 4
-        };
-        let margin_y = if y_fuzz > 0 {
-            y_fuzz
-        } else {
-            y_axis.resolution.max(0) / 4
-        };
-
-        // libinput normalizes touchpad deltas to a 1000-DPI reference and
-        // scales each axis independently to avoid distorted movement.
         let scale = |resolution: i32| {
             if resolution > 0 {
-                (1000.0 / 25.4) / resolution as f32
+                (1000.0 / 25.4) / resolution as f32 * settings.sensitivity
             } else {
-                1.0
+                settings.sensitivity
             }
         };
 
         Self {
             scale_x: scale(x_axis.resolution),
             scale_y: scale(y_axis.resolution),
-            margin_x,
-            margin_y,
-            hysteresis_enabled: x_fuzz > 0 || y_fuzz > 0,
+            // libinput's tp_init_hysteresis() uses half the axis resolution.
+            margin_x: hysteresis_margin(x_axis.resolution, settings.hysteresis),
+            margin_y: hysteresis_margin(y_axis.resolution, settings.hysteresis),
         }
     }
 }
 
-/// Read the libinput fuzz property from udev's database without spawning a
-/// process. Axis codes are formatted as two-digit hexadecimal, as in
-/// LIBINPUT_FUZZ_35 for ABS_MT_POSITION_X.
-fn read_libinput_fuzz(path: &Path, axis_code: usize) -> Option<i32> {
-    let event_name = path.file_name()?.to_str()?;
-    let device_number =
-        fs::read_to_string(Path::new("/sys/class/input").join(event_name).join("dev")).ok()?;
-    let record_path = Path::new("/run/udev/data").join(format!("c{}", device_number.trim()));
-    let record = fs::read_to_string(record_path).ok()?;
-    parse_libinput_fuzz(&record, axis_code)
-}
-
-fn parse_libinput_fuzz(record: &str, axis_code: usize) -> Option<i32> {
-    let property = format!("E:LIBINPUT_FUZZ_{axis_code:02x}=");
-    record
-        .lines()
-        .find_map(|line| line.strip_prefix(&property))
-        .and_then(|value| value.parse::<i32>().ok())
-        .filter(|value| *value >= 0)
+fn hysteresis_margin(resolution: i32, multiplier: f32) -> i32 {
+    if resolution <= 0 {
+        return 0;
+    }
+    ((resolution as f32 * 0.5 * multiplier).round() as i32).max(0)
 }
 
 /// Equivalent to libinput's per-axis evdev_hysteresis().
@@ -234,13 +206,12 @@ impl Pointer {
                     if let (Some(cx), Some(cy)) = (self.cur_x, self.cur_y) {
                         if let (Some(lx), Some(ly)) = (self.last_x, self.last_y) {
                             let settings = self.touchpad_motion;
-                            let (filtered_x, filtered_y) = match settings {
-                                Some(s) if s.hysteresis_enabled => (
+                            let (filtered_x, filtered_y) = settings.map_or((cx, cy), |s| {
+                                (
                                     hysteresis_position(cx, lx, s.margin_x),
                                     hysteresis_position(cy, ly, s.margin_y),
-                                ),
-                                _ => (cx, cy),
-                            };
+                                )
+                            });
                             let dx = filtered_x - lx;
                             let dy = filtered_y - ly;
 
@@ -460,22 +431,26 @@ pub struct MouseCapture {
 
 impl MouseCapture {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
+        Self::open_with_settings(path, TouchpadSettings::default())
+    }
+
+    pub fn open_with_settings(path: &Path, settings: TouchpadSettings) -> anyhow::Result<Self> {
         info!("opening pointer/touchpad device: {}", path.display());
         let device =
             evdev::Device::open(path).with_context(|| format!("open {}", path.display()))?;
         info!("  → {}", device.name().unwrap_or("<unknown>"));
         let touchpad_motion = is_touchpad_device(&device).then(|| {
-            let settings = TouchpadMotionConfig::from_device(&device, path);
-            info!(
-                "touchpad motion: scale={:.3}x{:.3}, hysteresis={} (margin={}x{})",
-                settings.scale_x,
-                settings.scale_y,
-                settings.hysteresis_enabled,
-                settings.margin_x,
-                settings.margin_y
-            );
-            settings
+            TouchpadMotionConfig::from_device(
+                &device,
+                TouchpadSettings::new(settings.sensitivity, settings.hysteresis),
+            )
         });
+        if let Some(motion) = touchpad_motion {
+            info!(
+                "touchpad motion: scale={:.3}x{:.3}, hysteresis={}x{}",
+                motion.scale_x, motion.scale_y, motion.margin_x, motion.margin_y
+            );
+        }
         let stream = device.into_event_stream()?;
         Ok(Self {
             stream,
@@ -836,6 +811,41 @@ mod tests {
         assert_eq!(parse_libinput_fuzz(record, 54), Some(18));
         assert_eq!(parse_libinput_fuzz(record, 0), None);
         assert_eq!(parse_libinput_fuzz("E:LIBINPUT_FUZZ_35=-1", 53), None);
+    }
+
+    #[test]
+    fn libinput_touchpad_hysteresis_uses_half_of_each_axis_resolution() {
+        assert_eq!(hysteresis_margin(44, 1.0), 22);
+        assert_eq!(hysteresis_margin(68, 1.0), 34);
+        assert_eq!(hysteresis_margin(68, 0.5), 17);
+        assert_eq!(hysteresis_margin(68, 0.0), 0);
+    }
+
+    #[test]
+    fn stationary_synaptics_trace_stays_inside_libinput_hysteresis() {
+        let center_x = 2865;
+        let center_y = 2455;
+        let margin_x = hysteresis_margin(44, 1.0);
+        let margin_y = hysteresis_margin(68, 1.0);
+        for sample in [2867, 2865, 2867, 2864, 2865] {
+            assert_eq!(hysteresis_position(sample, center_x, margin_x), center_x);
+        }
+        for sample in [2443, 2455, 2460, 2459, 2468, 2471, 2444, 2465, 2451] {
+            assert_eq!(hysteresis_position(sample, center_y, margin_y), center_y);
+        }
+    }
+
+    #[test]
+    fn touchpad_settings_are_bounded_and_default_to_libinput() {
+        let defaults = TouchpadSettings::default();
+        assert_eq!(defaults.sensitivity, 1.0);
+        assert_eq!(defaults.hysteresis, 1.0);
+        let bounded = TouchpadSettings::new(99.0, -1.0);
+        assert_eq!(bounded.sensitivity, 4.0);
+        assert_eq!(bounded.hysteresis, 0.0);
+        let invalid = TouchpadSettings::new(f32::NAN, f32::INFINITY);
+        assert_eq!(invalid.sensitivity, 1.0);
+        assert_eq!(invalid.hysteresis, 1.0);
     }
 
     #[test]

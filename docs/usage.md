@@ -258,10 +258,12 @@ tls = true
 
 [input]
 enabled = true
-switch_delay_ms = 0
+switch_delay_ms = 150
 corner_deadzone_px = 50
 cursor_locked = false
-edge_velocity_threshold = 20
+edge_velocity_threshold = 0
+touchpad_sensitivity = 1.0
+touchpad_hysteresis = 1.0
 
 [clipboard]
 enabled = true
@@ -281,7 +283,7 @@ emergency_escape = "Ctrl+Alt+Escape"
 ```
 
 - **Network** — TLS 1.3 is mandatory. Legacy `tls = false` settings have no effect and the agent rejects `manguesechee-cli tls off`. If you change the port, update peer addresses and firewall rules.
-- **Input** — `enabled = false` (**Receive only** in the app) skips automatic outgoing connections at startup and reverse connections to incoming controllers. The agent still listens for incoming connections, and a manual `connect` still works. To select specific devices, set `mouse_device` or `keyboard_device` to an input device path in `[input]`.
+- **Input** — `enabled = false` (**Receive only** in the app) skips automatic outgoing connections at startup and reverse connections to incoming controllers. The agent still listens for incoming connections, and a manual `connect` still works. To select specific devices, set `mouse_device` or `keyboard_device` to an input device path in `[input]`. Touchpad tuning is TOML-only: `touchpad_sensitivity` multiplies normalized physical movement (1.0 is the baseline; 0.5 is slower), while `touchpad_hysteresis` multiplies libinput's per-axis half-resolution noise margin (1.0 matches libinput, 0 disables filtering, values above 1 filter more). Sensitivity is bounded to 0.1–4.0 and hysteresis to 0–4.0. These settings do not affect relative USB/Bluetooth mice. The default `switch_delay_ms = 150` with `edge_velocity_threshold = 0` disables single-event flick switching and requires a short edge dwell instead.
 - **Screen** — The agent uses detected dimensions when available and falls back to `[screen]`. A standalone agent accepts `--width` and `--height` to override detection.
 - **Hotkeys** — The configurable bindings affect the controller. The built-in **Ctrl+Alt+Escape** remains available even if you change `emergency_escape`.
 - **Errors** — An unreadable or invalid `config.toml` stops the agent with a message; it is never replaced by defaults.

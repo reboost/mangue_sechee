@@ -168,6 +168,19 @@ mod tests {
     }
 
     #[test]
+    fn input_defaults_use_libinput_touchpad_tuning_and_dwell_switching() {
+        let input: InputConfig = toml::from_str("enabled = true").unwrap();
+        assert_eq!(input.touchpad_sensitivity, 1.0);
+        assert_eq!(input.touchpad_hysteresis, 1.0);
+        assert_eq!(input.switch_delay_ms, 150);
+        assert_eq!(input.edge_velocity_threshold, 0);
+        let encoded = toml::to_string(&input).unwrap();
+        let decoded: InputConfig = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded.touchpad_sensitivity, 1.0);
+        assert_eq!(decoded.touchpad_hysteresis, 1.0);
+    }
+
+    #[test]
     fn provisional_entry_adopts_the_verified_identity() {
         let mut cfg = Config {
             peers: vec![PeerConfig::with_coords(
@@ -354,6 +367,10 @@ pub struct InputConfig {
     pub corner_deadzone_px: u32,
     pub cursor_locked: bool,
     pub edge_velocity_threshold: u32,
+    /// Multiplier after physical-distance normalization (1.0 = baseline).
+    pub touchpad_sensitivity: f32,
+    /// Multiplier for libinput's per-axis hysteresis margin (1.0 = default; 0 disables).
+    pub touchpad_hysteresis: f32,
 }
 
 impl Default for InputConfig {
@@ -362,10 +379,12 @@ impl Default for InputConfig {
             enabled: true,
             mouse_device: None,
             keyboard_device: None,
-            switch_delay_ms: 0,
+            switch_delay_ms: 150,
             corner_deadzone_px: 50,
             cursor_locked: false,
-            edge_velocity_threshold: 20,
+            edge_velocity_threshold: 0,
+            touchpad_sensitivity: 1.0,
+            touchpad_hysteresis: 1.0,
         }
     }
 }
