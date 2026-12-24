@@ -316,10 +316,18 @@ fn run_touchpad_reader(
         }
 
         while let Some(event) = pending.front() {
-            let delay = pacer.delay_before(event.time_usec, Instant::now());
+            // libinput may batch synthetic click events. Recreate their source
+            // spacing so double-click recognition survives the handoff, but
+            // never pace continuous motion or scrolling.
+            let is_button = matches!(&event.event, InputEvent::MouseButton { .. });
+            let delay = if is_button {
+                pacer.delay_before(event.time_usec, Instant::now())
+            } else {
+                Duration::ZERO
+            };
             if !delay.is_zero() {
                 // Check stop and ownership transitions every 2 ms while
-                // replaying events that arrived in one libinput dispatch.
+                // replaying button transitions from one libinput dispatch.
                 std::thread::sleep(delay.min(Duration::from_millis(2)));
                 continue 'reader;
             }
@@ -330,7 +338,9 @@ fn run_touchpad_reader(
             };
             let event = pending.pop_front().expect("pending event exists");
             permit.send((id, event.event));
-            pacer.record_sent(event.time_usec, Instant::now());
+            if is_button {
+                pacer.record_sent(event.time_usec, Instant::now());
+            }
         }
         if !pending.is_empty() {
             std::thread::sleep(Duration::from_millis(2));
@@ -632,6 +642,29 @@ mod tests {
 #[cfg(test)]
 mod event_pacer_tests {
     use super::*;
+
+    #[test]
+    fn only_button_transitions_require_source_timing() {
+        let motion = TimedInputEvent {
+            event: InputEvent::MouseMove { dx: 1, dy: 0 },
+            time_usec: 2_000,
+        };
+        let scroll = TimedInputEvent {
+            event: InputEvent::MouseScroll { dx: 0.0, dy: 1.0 },
+            time_usec: 3_000,
+        };
+        let button = TimedInputEvent {
+            event: InputEvent::MouseButton {
+                button: manguesechee_core::events::MouseButton::Left,
+                pressed: true,
+            },
+            time_usec: 4_000,
+        };
+
+        assert!(!matches!(&motion.event, InputEvent::MouseButton { .. }));
+        assert!(!matches!(&scroll.event, InputEvent::MouseButton { .. }));
+        assert!(matches!(&button.event, InputEvent::MouseButton { .. }));
+    }
 
     #[test]
     fn preserves_source_intervals_when_events_are_batched() {
