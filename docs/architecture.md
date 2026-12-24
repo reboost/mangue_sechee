@@ -65,7 +65,7 @@ The [router](../crates/manguesechee-agent/src/routing.rs) starts one set of [cap
 4. The [hotkey matcher](../crates/manguesechee-input/src/hotkeys.rs) handles switching, cursor lock, and emergency release before forwarding. During handoff, the router sends `ReturnControl` to the previous peer and `EdgeCrossed` to the destination. Nothing is forwarded until every mouse, keyboard and touchpad reader confirms the same grab epoch. Held modifiers are replayed to the new destination. A controller follows each takeover with a `Ping`, and ignores returns sent before the matching `Pong`. The peer processes input only while it has control, using [virtual input devices](../crates/manguesechee-input/src/uinput.rs).
 5. Returning control, losing the active route, or pressing **Ctrl+Alt+Escape** releases local capture. The peer releases held keys and buttons on handoff, and times out after five seconds without a message while it has control. Each machine has one injection seat: a second controller is refused with `ReturnControl`.
 
-The input crate links dynamically to libinput and libudev. It is built against the libinput 1.19 API feature level (the Ubuntu 22.04 build image provides libinput 1.20); the antiX host and Ubuntu receiver must have the `libinput10` runtime library installed. The integration uses udev seat discovery and does not require touchpad-specific Sway or Ubuntu Xorg configuration.
+The input crate links dynamically to libinput and libudev. The prebuilt Linux archive therefore requires compatible runtime versions of both libraries. The integration uses udev seat discovery and does not require compositor-specific touchpad configuration.
 
 ### Edge detection and layout
 

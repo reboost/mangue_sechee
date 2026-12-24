@@ -8,7 +8,7 @@
 
 set -euo pipefail
 
-installer="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/install.sh"
+installer="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/install-from-source.sh"
 if [[ "$EUID" -eq 0 ]]; then
     exec "$installer" --update
 fi

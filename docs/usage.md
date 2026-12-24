@@ -4,22 +4,27 @@ Start with [installation](#installation-and-upgrades) and [pairing](#connecting-
 
 ## Installation and upgrades
 
-Run the following command from the repository root only when you intend to build from source locally on a supported systemd-based machine. Use `sudo` from the desktop account that will run Manguesechee so the installer can identify the build user and configure the correct user service. **For the antiX/Ubuntu CI-only deployment, do not run this installer on either computer:** it compiles locally. Install the Ubuntu DEB and the antiX archive from GitHub Releases as described in the [prebuilt antiX + Sway guide](antix.md).
+Choose the installation method that fits the target system:
+
+- **Prebuilt Linux bundle:** install the release archive without compiling locally. Follow the [Linux installation guide](linux-installation.md). The installer requires an explicit desktop account and input-access role; it stops before changing the system if either is missing.
+- **Native DEB/RPM package:** build from source and install through the distribution package manager on a supported systemd-based system.
+
+For the native package route, run this from the repository root as the desktop user:
 
 ```sh
-sudo ./dist/install.sh
+sudo ./dist/install-from-source.sh
 ```
 
-The [installer](../dist/install.sh) checks for Cargo and Rust 1.92 or newer, installs prerequisites, and runs the locked release build as the invoking user. It detects the package format from the distribution. You can also supply `--deb` or `--rpm`.
+The [native-package installer](../dist/install-from-source.sh) checks for Rust 1.92 or newer and Cargo, installs build prerequisites, performs a locked release build as the invoking user, and installs a DEB or RPM. Use `--deb` or `--rpm` to select the format explicitly. It requires a known non-root invoking account and systemd tooling; it does not silently build as root or guess the desktop account. Use the prebuilt bundle when those requirements do not fit the target.
 
-| Distribution | What the installer does |
+| Distribution family | Native package |
 |---|---|
-| Kali Rolling, Debian, Ubuntu, Pop!_OS | Builds a DEB for the native architecture and installs or reinstalls it through APT. |
-| Fedora, RHEL | Builds an RPM and installs that exact file through DNF. If the same build identifier is already installed, DNF reinstalls it. |
+| Debian-derived systems | DEB installed through APT. |
+| Fedora/RHEL-derived systems | RPM installed through DNF. |
 
-The [package hook](../dist/post-install.sh) configures the account that requested the installation (`sudo` or `pkexec`): it adds it to the `input` and `uinput` groups, applies the packaged udev rules, and loads the `uinput` kernel module. This gives the account access to physical input events and virtual input devices. Sign out and back in if permissions have not taken effect. When no requesting user is known, the hook configures no account and prints the two commands each desktop user should run.
+The [package hook](../dist/post-install.sh) configures the account that requested the installation (`sudo` or `pkexec`): it adds the account to the `input` and `uinput` groups, applies the packaged udev rules, and loads the `uinput` kernel module. This gives the account access to physical input events and virtual input devices. Sign out and back in if permissions have not taken effect. When no requesting user is known, the hook configures no account and prints the required manual commands.
 
-The hook also sets up the desktop launcher, tray autostart, and the `manguesechee-agent.service` systemd user unit. On the first installation it enables the unit and user lingering. Upgrades restart a running agent but never re-enable one you disabled, and keep your edits to the autostart entry. It opens TCP 24800 and UDP 5353 with firewalld or UFW, and lists any step that failed.
+The hook also sets up the desktop launcher, tray autostart, and the `manguesechee-agent.service` systemd user unit. On first installation it enables the unit and user lingering. Upgrades restart a running agent but never re-enable one you disabled, and keep your edits to the autostart entry. It opens TCP 24800 and UDP 5353 with firewalld or UFW, and lists any step that failed.
 
 From a terminal in your desktop session, check the agent and open the app without `sudo`.
 
@@ -28,11 +33,13 @@ manguesechee-cli daemon status
 manguesechee-ui
 ```
 
-### Upgrading an existing installation
+### Upgrading an existing native package
 
-Update the source on **both machines** and rerun `sudo ./dist/install.sh`. This also works for a rebuild with the same package version. The installer preserves your saved peers and layout. Restart the desktop app to pick up UI changes.
+Update the source on **both machines** and rerun `sudo ./dist/install-from-source.sh` (or `sudo ./dist/update.sh`). This also works for a rebuild with the same package version. The installer preserves saved peers and layout. Restart the desktop app to pick up UI changes.
 
-- `./dist/update.sh` is a shortcut for the same package installation on both package families.
+For prebuilt installations, download the new archive and rerun `install-prebuilt.sh` with the same explicit `--user` and `--access` values used previously. This replaces the installed binaries and udev rules without changing the user's Manguesechee configuration.
+
+- `./dist/update.sh` is a shortcut for the same native-package upgrade.
 - The package hook migrates the old standalone service command from the desktop user's `~/.local/bin/manguesechee-agent` to `/usr/bin/manguesechee-agent`. It reloads systemd, restarts the service, and checks the running executable. If verification fails, follow the [service checks](#checking-the-running-agent).
 
 An existing pairing with a matching device ID and certificate on both sides reconnects without a prompt. If either side has only a legacy pairing without a certificate fingerprint, approve the new request on both machines.
@@ -162,7 +169,7 @@ manguesechee-cli resistance 150
 
 ### Agent service
 
-The commands below describe the systemd user unit used by the native DEB/RPM packages. On antiX, start the agent from the Sway session with `exec manguesechee-cli daemon start`; direct `start`, `stop`, `status`, and `restart` work without systemd. Use Sway configuration for autostart rather than `daemon enable/disable`. See the [antiX guide](antix.md).
+The commands below describe the systemd user unit installed by native DEB/RPM packages. A prebuilt bundle does not install a system service: start the agent with `manguesechee-cli daemon start` from the user's active graphical session so it inherits the Wayland or X11 display and clipboard environment. Configure automatic startup through the desktop environment or compositor's session-autostart mechanism; do not run the agent as a root-level boot service.
 
 | Command | Effect |
 |---|---|
@@ -225,24 +232,23 @@ click-left = manguesechee-cli toggle-lock
 click-middle = manguesechee-cli switch
 ```
 
-### Window manager bindings
+### Compositor and window-manager bindings
 
-For Sway or i3, add these lines to `~/.config/sway/config` or `~/.config/i3/config`.
-
-```i3
-# Toggle cursor lock
-bindsym $mod+F12 exec manguesechee-cli toggle-lock
-
-# Toggle between local and remote control
-bindsym $mod+grave exec manguesechee-cli switch
-```
-
-For Hyprland, add these bindings to `~/.config/hypr/hyprland.conf`.
+Binding syntax is specific to each desktop session. For Hyprland, add these bindings to `~/.config/hypr/hyprland.conf`:
 
 ```ini
 bind = SUPER, F12, exec, manguesechee-cli toggle-lock
 bind = SUPER, grave, exec, manguesechee-cli switch
 ```
+
+For i3, add the equivalent commands to `~/.config/i3/config`:
+
+```i3
+bindsym $mod+F12 exec manguesechee-cli toggle-lock
+bindsym $mod+grave exec manguesechee-cli switch
+```
+
+Other Wayland compositors and X11 window managers provide their own session-binding syntax; use the same CLI commands in their equivalent configuration.
 
 ## Configuration
 

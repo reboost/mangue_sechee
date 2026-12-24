@@ -1,0 +1,6 @@
+# Manguesechee input-device permissions for installations using udev/eudev.
+# Membership in "input" grants access to physical keyboard and pointer events.
+SUBSYSTEM=="input", KERNEL=="event*", GROUP="input", MODE="0660"
+
+# Membership in "uinput" grants access to virtual input-device creation.
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", GROUP="uinput", MODE="0660"

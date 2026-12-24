@@ -60,7 +60,7 @@ jobs:
               cargo_version="$(builder cargo --version)"
               echo "$rustc_version"
               echo "$cargo_version"
-              for script in dist/*.sh dist/antix/*.sh; do bash -n "$script"; done
+              for script in dist/*.sh dist/linux/*.sh; do bash -n "$script"; done
               builder cargo fmt --all -- --check
               xdg_config="$(builder mktemp -d)"
               xdg_cache="$(builder mktemp -d)"
@@ -90,7 +90,7 @@ jobs:
               bundle="$(find dist -maxdepth 1 -name '*-linux-x86_64-glibc2.35.tar.gz' -print -quit)"
               test -n "$bundle"
               bundle_listing="$(tar -tzf "$bundle")"
-              for path in bin/manguesechee-agent bin/manguesechee-cli bin/manguesechee-ui install-antix.sh share/udev/rules.d/70-manguesechee.rules; do
+              for path in bin/manguesechee-agent bin/manguesechee-cli bin/manguesechee-ui install-prebuilt.sh share/udev/rules.d/70-manguesechee-input.rules; do
                 grep -Eq "/$path$" <<<"$bundle_listing"
               done
 

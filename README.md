@@ -19,19 +19,25 @@
 
 - Linux with Wayland or X11 and access to `/dev/input/event*` and `/dev/uinput`.
 - A LAN connection between machines. The default ports are **TCP 24800** for control and files and **UDP 5353** for optional mDNS discovery.
-- Rust 1.92 or newer and Cargo to build from source. The [installer](dist/install.sh) checks the toolchain and installs build dependencies.
+- Rust 1.92 or newer and Cargo to build from source. The [native-package installer](dist/install-from-source.sh) checks the toolchain and installs build dependencies.
 
 ## Quick Start
 
-For a supported systemd-based distribution where you intend to build from source locally, run the installer from the repository root with `sudo` from your desktop account. It builds and installs a native package on Kali Rolling, Debian, Ubuntu, Pop!_OS, Fedora, and RHEL.
+### Prebuilt Linux installation
+
+For a prebuilt installation, download the latest Linux archive from the [GitHub Releases](https://github.com/reboost/mangue_sechee/releases/latest) page and follow the [Linux installation guide](docs/linux-installation.md). This path does not require Rust or Cargo on the target computer.
+
+The current archive targets x86_64 Linux systems with glibc 2.35 or newer. Runtime libraries are required; the installer checks them before making system changes.
+
+### Build and install a native package from source
+
+On a supported systemd-based Debian/Ubuntu or Fedora/RHEL installation, run the installer from the repository root with `sudo` from the desktop account that will use Manguesechee. It builds and installs a native DEB or RPM package.
 
 ```sh
-sudo ./dist/install.sh
+sudo ./dist/install-from-source.sh
 ```
 
-The installer configures input device permissions, the systemd user service, desktop autostart, and firewall rules for firewalld or UFW. If the new group memberships have not taken effect, sign out and back in. For the CI-only antiX/Ubuntu setup below, install the prebuilt release assets instead.
-
-**For the antiX/Ubuntu deployment, do not run this installer on either computer:** it builds locally. Install the Ubuntu DEB from the GitHub Release and use the prebuilt x86-64 archive plus the [antiX/Sway guide](docs/antix.md) on antiX. The archive is built by GitHub Actions against a glibc 2.35 baseline. The installer above remains available for other users who intentionally build from source on supported systemd-based distributions.
+Use `--deb` or `--rpm` to select a package format explicitly. This route requires Rust 1.92 or newer, Cargo, development libraries, and the systemd user-service integration used by the native packages. For systems where you do not want to build locally or use that service integration, use the prebuilt archive instead.
 
 1. Open `manguesechee-ui` on both machines as your desktop user.
 2. On the machine with your keyboard and mouse, open **Peers**. Select **Connect** next to the other machine or use **+ Connect Machine** and enter its address, such as `192.168.1.50:24800`.
@@ -42,7 +48,7 @@ The installer configures input device permissions, the systemd user service, des
 
 ### Upgrading paired devices
 
-Update the source on both machines and rerun `sudo ./dist/install.sh` on each. The installer preserves saved layouts. Legacy pairings without a saved certificate fingerprint require approval again. See [installation and upgrades](docs/usage.md#installation-and-upgrades) for service checks.
+For native packages, update the source on both machines and rerun `sudo ./dist/install-from-source.sh` (or `sudo ./dist/update.sh`). The installer preserves saved layouts. For prebuilt installations, download the new archive and rerun its `install-prebuilt.sh` with the same `--user` and `--access` options. See the [Linux installation guide](docs/linux-installation.md).
 
 ### Manual build
 
@@ -54,9 +60,9 @@ The binaries are in `target/release/`. A Cargo build leaves device permissions a
 
 ## Documentation
 
+- [Linux installation](docs/linux-installation.md) covers prebuilt bundles, native packages, input permissions, and graphical-session startup.
 - [Usage guide](docs/usage.md) covers [headless pairing](docs/usage.md#pairing-from-the-terminal), [file transfers](docs/usage.md#clipboard-and-file-transfers), [configuration](docs/usage.md#configuration), desktop shortcuts, and [troubleshooting](docs/usage.md#troubleshooting).
 - [Architecture](docs/architecture.md) describes discovery, session authentication, input routing, clipboard delivery, and local IPC.
-- [antiX + Sway installation](docs/antix.md) covers the prebuilt binary archive, eudev permissions, non-systemd startup, and the Ubuntu Xorg client.
 
 ## Workspace Crates
 
