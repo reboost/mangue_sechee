@@ -791,7 +791,8 @@ mod tests {
                 "return cooldown suppresses bounce-back"
             );
             assert_eq!(
-                edge.x(), 1919.0,
+                edge.x(),
+                1919.0,
                 "suppression must not invent an inset position"
             );
         }
