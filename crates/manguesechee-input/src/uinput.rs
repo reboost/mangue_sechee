@@ -16,9 +16,43 @@ fn syn() -> EvdevEvent {
 
 use std::collections::HashSet;
 
+#[derive(Default)]
+struct ScrollRemainder {
+    horizontal: i32,
+    vertical: i32,
+}
+
+fn scroll_axis_events(
+    delta: f32,
+    high_resolution: RelativeAxisType,
+    low_resolution: RelativeAxisType,
+    remainder: &mut i32,
+) -> Vec<(RelativeAxisType, i32)> {
+    if !delta.is_finite() || delta == 0.0 {
+        return Vec::new();
+    }
+
+    let units = (delta * 120.0)
+        .round()
+        .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+    if units == 0 {
+        return Vec::new();
+    }
+
+    let mut events = vec![(high_resolution, units)];
+    *remainder = (*remainder).saturating_add(units);
+    let clicks = *remainder / 120;
+    *remainder -= clicks * 120;
+    if clicks != 0 {
+        events.push((low_resolution, clicks));
+    }
+    events
+}
+
 pub struct MouseInjector {
     device: evdev::uinput::VirtualDevice,
     held_buttons: HashSet<u16>,
+    scroll_remainder: ScrollRemainder,
 }
 
 impl MouseInjector {
@@ -40,6 +74,8 @@ impl MouseInjector {
             RelativeAxisType::REL_Y,
             RelativeAxisType::REL_WHEEL,
             RelativeAxisType::REL_HWHEEL,
+            RelativeAxisType::REL_WHEEL_HI_RES,
+            RelativeAxisType::REL_HWHEEL_HI_RES,
         ] {
             axes.insert(a);
         }
@@ -59,6 +95,7 @@ impl MouseInjector {
         Ok(Self {
             device,
             held_buttons: HashSet::new(),
+            scroll_remainder: ScrollRemainder::default(),
         })
     }
 
@@ -108,23 +145,27 @@ impl MouseInjector {
                 }
             }
             InputEvent::MouseScroll { dx, dy } => {
-                let mut evs: Vec<EvdevEvent> = Vec::with_capacity(3);
-                if *dy != 0.0 {
-                    evs.push(EvdevEvent::new(
-                        EventType::RELATIVE,
-                        RelativeAxisType::REL_WHEEL.0,
-                        *dy as i32,
-                    ));
+                let mut evs = Vec::with_capacity(5);
+                for (axis, value) in scroll_axis_events(
+                    *dy,
+                    RelativeAxisType::REL_WHEEL_HI_RES,
+                    RelativeAxisType::REL_WHEEL,
+                    &mut self.scroll_remainder.vertical,
+                ) {
+                    evs.push(EvdevEvent::new(EventType::RELATIVE, axis.0, value));
                 }
-                if *dx != 0.0 {
-                    evs.push(EvdevEvent::new(
-                        EventType::RELATIVE,
-                        RelativeAxisType::REL_HWHEEL.0,
-                        *dx as i32,
-                    ));
+                for (axis, value) in scroll_axis_events(
+                    *dx,
+                    RelativeAxisType::REL_HWHEEL_HI_RES,
+                    RelativeAxisType::REL_HWHEEL,
+                    &mut self.scroll_remainder.horizontal,
+                ) {
+                    evs.push(EvdevEvent::new(EventType::RELATIVE, axis.0, value));
                 }
-                evs.push(syn());
-                self.device.emit(&evs).context("emit MouseScroll")?;
+                if !evs.is_empty() {
+                    evs.push(syn());
+                    self.device.emit(&evs).context("emit MouseScroll")?;
+                }
             }
             _ => {}
         }
@@ -247,5 +288,71 @@ impl KeyboardInjector {
 impl Drop for KeyboardInjector {
     fn drop(&mut self) {
         let _ = self.release_all();
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+
+    #[test]
+    fn fractional_scroll_is_high_resolution_and_accumulates_legacy_clicks() {
+        let mut remainder = 0;
+        let mut events = Vec::new();
+        for _ in 0..4 {
+            events.extend(scroll_axis_events(
+                0.25,
+                RelativeAxisType::REL_WHEEL_HI_RES,
+                RelativeAxisType::REL_WHEEL,
+                &mut remainder,
+            ));
+        }
+        assert_eq!(
+            events,
+            vec![
+                (RelativeAxisType::REL_WHEEL_HI_RES, 30),
+                (RelativeAxisType::REL_WHEEL_HI_RES, 30),
+                (RelativeAxisType::REL_WHEEL_HI_RES, 30),
+                (RelativeAxisType::REL_WHEEL_HI_RES, 30),
+                (RelativeAxisType::REL_WHEEL, 1),
+            ]
+        );
+        assert_eq!(remainder, 0);
+    }
+
+    #[test]
+    fn horizontal_scroll_uses_the_horizontal_axes() {
+        let mut remainder = 0;
+        assert_eq!(
+            scroll_axis_events(
+                -1.0,
+                RelativeAxisType::REL_HWHEEL_HI_RES,
+                RelativeAxisType::REL_HWHEEL,
+                &mut remainder,
+            ),
+            vec![
+                (RelativeAxisType::REL_HWHEEL_HI_RES, -120),
+                (RelativeAxisType::REL_HWHEEL, -1),
+            ]
+        );
+    }
+
+    #[test]
+    fn zero_and_non_finite_scroll_are_ignored() {
+        let mut remainder = 0;
+        assert!(scroll_axis_events(
+            0.0,
+            RelativeAxisType::REL_WHEEL_HI_RES,
+            RelativeAxisType::REL_WHEEL,
+            &mut remainder,
+        )
+        .is_empty());
+        assert!(scroll_axis_events(
+            f32::NAN,
+            RelativeAxisType::REL_WHEEL_HI_RES,
+            RelativeAxisType::REL_WHEEL,
+            &mut remainder,
+        )
+        .is_empty());
     }
 }

@@ -944,6 +944,26 @@ fn cmd_config(sub: Option<ConfigCommands>) -> Result<()> {
     Ok(())
 }
 
+fn spawn_agent_direct() -> Result<u32> {
+    let bin = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("manguesechee-agent")))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from("manguesechee-agent"));
+
+    let child = Command::new(&bin)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("failed to spawn {} directly", bin.display()))?;
+
+    if wait_for(Duration::from_secs(3), || query_status().ok()).is_none() {
+        bail!("manguesechee-agent was started but does not answer");
+    }
+    Ok(child.id())
+}
+
 fn cmd_daemon(sub: DaemonCommands) -> Result<()> {
     match sub {
         DaemonCommands::Start => {
@@ -977,39 +997,14 @@ fn cmd_daemon(sub: DaemonCommands) -> Result<()> {
             }
 
             if !started {
-                // Fallback: spawn binary directly
-                let bin = std::env::current_exe()
-                    .ok()
-                    .and_then(|p| p.parent().map(|d| d.join("manguesechee-agent")))
-                    .filter(|p| p.exists())
-                    .unwrap_or_else(|| PathBuf::from("manguesechee-agent"));
-
-                match Command::new(&bin)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                {
-                    Ok(child) => {
-                        if wait_for(Duration::from_secs(3), || query_status().ok()).is_none() {
-                            bail!("manguesechee-agent was started but does not answer");
-                        }
-                        println!(
-                            "✓ Spawned manguesechee-agent directly (PID: {}).",
-                            child.id()
-                        );
-                    }
-                    Err(e) => {
-                        bail!("Failed to start daemon: {e}");
-                    }
-                }
+                let pid = spawn_agent_direct()?;
+                println!("✓ Spawned manguesechee-agent directly (PID: {pid}).");
             }
         }
 
         DaemonCommands::Stop => {
             println!("Stopping manguesechee-agent daemon…");
             let _ = send_command(&GuiCommand::Shutdown);
-            // Fails for an agent that systemd does not manage; the PID decides.
             let _ = Command::new("systemctl")
                 .args(["--user", "stop", "manguesechee-agent"])
                 .status();
@@ -1023,16 +1018,25 @@ fn cmd_daemon(sub: DaemonCommands) -> Result<()> {
             println!("Restarting manguesechee-agent daemon…");
             let status = Command::new("systemctl")
                 .args(["--user", "restart", "manguesechee-agent"])
-                .status()
-                .context("cannot run systemctl")?;
-            if !status.success() {
-                bail!("systemctl could not restart manguesechee-agent");
+                .status();
+
+            if status.is_ok_and(|s| s.success()) {
+                if wait_for(Duration::from_secs(5), || query_status().ok()).is_none() {
+                    bail!("The daemon restarted but does not answer.");
+                }
+                let pid = daemon_alive().1.unwrap_or(0);
+                println!("✓ Daemon restarted via systemd (PID: {pid}).");
+            } else {
+                // On non-systemd desktops, stop through IPC and respawn in this
+                // user's inherited Wayland/X11 session environment.
+                let _ = send_command(&GuiCommand::Shutdown);
+                if wait_for(Duration::from_secs(3), || (!daemon_alive().0).then_some(())).is_none()
+                {
+                    bail!("The daemon did not stop; refusing to start a second instance.");
+                }
+                let pid = spawn_agent_direct()?;
+                println!("✓ Daemon restarted directly (PID: {pid}).");
             }
-            if wait_for(Duration::from_secs(5), || query_status().ok()).is_none() {
-                bail!("The daemon restarted but does not answer.");
-            }
-            let pid = daemon_alive().1.unwrap_or(0);
-            println!("✓ Daemon restarted (PID: {pid}).");
         }
 
         DaemonCommands::Status => {
@@ -1046,7 +1050,6 @@ fn cmd_daemon(sub: DaemonCommands) -> Result<()> {
                 println!("○ manguesechee-agent: INACTIVE / STOPPED");
             }
 
-            // Also check systemd status
             let out = Command::new("systemctl")
                 .args(["--user", "is-active", "manguesechee-agent"])
                 .output();
@@ -1063,7 +1066,7 @@ fn cmd_daemon(sub: DaemonCommands) -> Result<()> {
             if res.is_ok_and(|s| s.success()) {
                 println!("✓ Enabled autostart on login (systemd user unit).");
             } else {
-                bail!("Failed to enable systemd user unit.");
+                bail!("Failed to enable systemd user unit; configure desktop-session startup instead.");
             }
         }
 
@@ -1074,7 +1077,7 @@ fn cmd_daemon(sub: DaemonCommands) -> Result<()> {
             if res.is_ok_and(|s| s.success()) {
                 println!("✓ Disabled autostart on login.");
             } else {
-                bail!("Failed to disable systemd user unit.");
+                bail!("Failed to disable systemd user unit; remove the desktop-session startup entry instead.");
             }
         }
     }

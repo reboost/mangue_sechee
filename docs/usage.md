@@ -4,22 +4,27 @@ Start with [installation](#installation-and-upgrades) and [pairing](#connecting-
 
 ## Installation and upgrades
 
-Run the following command from the repository root on each machine. Use `sudo` from the desktop account that will run Manguesechee so the installer can identify the build user and configure the correct user service.
+Choose the installation method that fits the target system:
+
+- **Prebuilt Linux bundle:** install the release archive without compiling locally. Follow the [Linux installation guide](linux-installation.md). The installer requires an explicit desktop account and input-access role; it stops before changing the system if either is missing.
+- **Native DEB/RPM package:** build from source and install through the distribution package manager on a supported systemd-based system.
+
+For the native package route, run this from the repository root as the desktop user:
 
 ```sh
-sudo ./dist/install.sh
+sudo ./dist/install-from-source.sh
 ```
 
-The [installer](../dist/install.sh) checks for Cargo and Rust 1.92 or newer, installs prerequisites, and runs the locked release build as the invoking user. It detects the package format from the distribution. You can also supply `--deb` or `--rpm`.
+The [native-package installer](../dist/install-from-source.sh) checks for Rust 1.92 or newer and Cargo, installs build prerequisites, performs a locked release build as the invoking user, and installs a DEB or RPM. Use `--deb` or `--rpm` to select the format explicitly. It requires a known non-root invoking account and systemd tooling; it does not silently build as root or guess the desktop account. Use the prebuilt bundle when those requirements do not fit the target.
 
-| Distribution | What the installer does |
+| Distribution family | Native package |
 |---|---|
-| Kali Rolling, Debian, Ubuntu, Pop!_OS | Builds a DEB for the native architecture and installs or reinstalls it through APT. |
-| Fedora, RHEL | Builds an RPM and installs that exact file through DNF. If the same build identifier is already installed, DNF reinstalls it. |
+| Debian-derived systems | DEB installed through APT. |
+| Fedora/RHEL-derived systems | RPM installed through DNF. |
 
-The [package hook](../dist/post-install.sh) configures the account that requested the installation (`sudo` or `pkexec`): it adds it to the `input` and `uinput` groups, applies the packaged udev rules, and loads the `uinput` kernel module. This gives the account access to physical input events and virtual input devices. Sign out and back in if permissions have not taken effect. When no requesting user is known, the hook configures no account and prints the two commands each desktop user should run.
+The [package hook](../dist/post-install.sh) configures the account that requested the installation (`sudo` or `pkexec`): it adds the account to the `input` and `uinput` groups, applies the packaged udev rules, and loads the `uinput` kernel module. This gives the account access to physical input events and virtual input devices. Sign out and back in if permissions have not taken effect. When no requesting user is known, the hook configures no account and prints the required manual commands.
 
-The hook also sets up the desktop launcher, tray autostart, and the `manguesechee-agent.service` systemd user unit. On the first installation it enables the unit and user lingering. Upgrades restart a running agent but never re-enable one you disabled, and keep your edits to the autostart entry. It opens TCP 24800 and UDP 5353 with firewalld or UFW, and lists any step that failed.
+The hook also sets up the desktop launcher, tray autostart, and the `manguesechee-agent.service` systemd user unit. On first installation it enables the unit and user lingering. Upgrades restart a running agent but never re-enable one you disabled, and keep your edits to the autostart entry. It opens TCP 24800 and UDP 5353 with firewalld or UFW, and lists any step that failed.
 
 From a terminal in your desktop session, check the agent and open the app without `sudo`.
 
@@ -28,18 +33,20 @@ manguesechee-cli daemon status
 manguesechee-ui
 ```
 
-### Upgrading an existing installation
+### Upgrading an existing native package
 
-Update the source on **both machines** and rerun `sudo ./dist/install.sh`. This also works for a rebuild with the same package version. The installer preserves your saved peers and layout. Restart the desktop app to pick up UI changes.
+Update the source on **both machines** and rerun `sudo ./dist/install-from-source.sh` (or `sudo ./dist/update.sh`). This also works for a rebuild with the same package version. The installer preserves saved peers and layout. Restart the desktop app to pick up UI changes.
 
-- `./dist/update.sh` is a shortcut for the same package installation on both package families.
+For prebuilt installations, download the new archive and rerun `install-prebuilt.sh` with the same explicit `--user` and `--access` values used previously. This replaces the installed binaries and udev rules without changing the user's Manguesechee configuration.
+
+- `./dist/update.sh` is a shortcut for the same native-package upgrade.
 - The package hook migrates the old standalone service command from the desktop user's `~/.local/bin/manguesechee-agent` to `/usr/bin/manguesechee-agent`. It reloads systemd, restarts the service, and checks the running executable. If verification fails, follow the [service checks](#checking-the-running-agent).
 
 An existing pairing with a matching device ID and certificate on both sides reconnects without a prompt. If either side has only a legacy pairing without a certificate fingerprint, approve the new request on both machines.
 
 ### Running from source
 
-Use Rust 1.92 or newer, Cargo, a C toolchain, `pkg-config`, and the Fontconfig and xkbcommon development headers. On Debian-based systems the build packages are `build-essential`, `pkg-config`, `libfontconfig-dev` (or `libfontconfig1-dev`), and `libxkbcommon-dev`. On Fedora/RHEL use `gcc`, `pkgconf-pkg-config`, `fontconfig-devel`, and `libxkbcommon-devel`. Clipboard helpers include `wl-clipboard` on Wayland and `xclip` on X11.
+Use Rust 1.92 or newer, Cargo, a C toolchain, `pkg-config`, and the Fontconfig, xkbcommon, and libinput development headers. On Debian-based systems the build packages include `build-essential`, `pkg-config`, `libfontconfig-dev` (or `libfontconfig1-dev`), `libxkbcommon-dev`, and `libinput-dev`. On Fedora/RHEL use `gcc`, `pkgconf-pkg-config`, `fontconfig-devel`, `libxkbcommon-devel`, and `libinput-devel`. Clipboard helpers include `wl-clipboard` on Wayland and `xclip` on X11.
 
 A standalone build requires read access to the physical input devices and write access to `/dev/uinput`. See the [packaged udev rules](../dist/99-manguesechee.rules) for the group and active-session permissions. Run only one agent per user. A second agent for the same user refuses to start.
 
@@ -162,11 +169,13 @@ manguesechee-cli resistance 150
 
 ### Agent service
 
+The commands below describe the systemd user unit installed by native DEB/RPM packages. A prebuilt bundle does not install a system service: start the agent with `manguesechee-cli daemon start` from the user's active graphical session so it inherits the Wayland or X11 display and clipboard environment. Configure automatic startup through the desktop environment or compositor's session-autostart mechanism; do not run the agent as a root-level boot service.
+
 | Command | Effect |
 |---|---|
 | `manguesechee-cli daemon status` | Check the agent process and systemd user unit. |
 | `manguesechee-cli daemon start` | Start the agent. |
-| `manguesechee-cli daemon restart` | Restart the systemd user service. |
+| `manguesechee-cli daemon restart` | Restart the agent through systemd or direct process management when systemd is unavailable. |
 | `manguesechee-cli daemon stop` | Stop the agent. |
 | `manguesechee-cli daemon enable` | Enable the systemd user unit and start it immediately. |
 | `manguesechee-cli daemon disable` | Disable automatic starts by systemd, leaving the current process running. |
@@ -223,24 +232,23 @@ click-left = manguesechee-cli toggle-lock
 click-middle = manguesechee-cli switch
 ```
 
-### Window manager bindings
+### Compositor and window-manager bindings
 
-For Sway or i3, add these lines to `~/.config/sway/config` or `~/.config/i3/config`.
-
-```i3
-# Toggle cursor lock
-bindsym $mod+F12 exec manguesechee-cli toggle-lock
-
-# Toggle between local and remote control
-bindsym $mod+grave exec manguesechee-cli switch
-```
-
-For Hyprland, add these bindings to `~/.config/hypr/hyprland.conf`.
+Binding syntax is specific to each desktop session. For Hyprland, add these bindings to `~/.config/hypr/hyprland.conf`:
 
 ```ini
 bind = SUPER, F12, exec, manguesechee-cli toggle-lock
 bind = SUPER, grave, exec, manguesechee-cli switch
 ```
+
+For i3, add the equivalent commands to `~/.config/i3/config`:
+
+```i3
+bindsym $mod+F12 exec manguesechee-cli toggle-lock
+bindsym $mod+grave exec manguesechee-cli switch
+```
+
+Other Wayland compositors and X11 window managers provide their own session-binding syntax; use the same CLI commands in their equivalent configuration.
 
 ## Configuration
 
@@ -256,10 +264,24 @@ tls = true
 
 [input]
 enabled = true
-switch_delay_ms = 0
+switch_delay_ms = 150
 corner_deadzone_px = 50
 cursor_locked = false
-edge_velocity_threshold = 20
+edge_velocity_threshold = 0
+
+[input.touchpad]
+# All options are optional. Omit an option to keep libinput's device default.
+# tap_to_click = true
+# tap_button_map = "left-right-middle"
+# natural_scroll = true
+# scroll_method = "two-finger"
+# click_method = "clickfinger"
+# disable_while_typing = true
+# tap_drag = true
+# tap_drag_lock = "timeout"
+# middle_button_emulation = false
+# left_handed = false
+# scroll_button = 274
 
 [clipboard]
 enabled = true
@@ -279,7 +301,12 @@ emergency_escape = "Ctrl+Alt+Escape"
 ```
 
 - **Network** — TLS 1.3 is mandatory. Legacy `tls = false` settings have no effect and the agent rejects `manguesechee-cli tls off`. If you change the port, update peer addresses and firewall rules.
-- **Input** — `enabled = false` (**Receive only** in the app) skips automatic outgoing connections at startup and reverse connections to incoming controllers. The agent still listens for incoming connections, and a manual `connect` still works. To select specific devices, set `mouse_device` or `keyboard_device` to an input device path in `[input]`.
+- **Input** — `enabled = false` (**Receive only** in the app) skips automatic outgoing connections at startup and reverse connections to incoming controllers. The agent still listens for incoming connections, and a manual `connect` still works. `mouse_device` and `keyboard_device` select raw evdev devices. Ordinary relative USB/Bluetooth mice and keyboards remain on that path; physical touchpads are detected automatically by libinput's udev seat context on the controller.
+- **Touchpad** — Every option in `[input.touchpad]` is optional. Omitted values are not set by Manguesechee, so libinput keeps each device's hardware-dependent defaults and quirks. Available overrides are `tap_to_click`, `tap_button_map` (`left-right-middle` or `left-middle-right`), `natural_scroll`, `scroll_method` (`none`, `two-finger`, `edge`, `on-button-down`), `scroll_button` (Linux input-event button code used with `on-button-down`), `click_method` (`button-areas` or `clickfinger`), `disable_while_typing`, `tap_drag`, `tap_drag_lock` (`disabled` or `timeout`), `middle_button_emulation`, and `left_handed`. Motion forwards libinput's accelerated deltas directly, matching the controller's native pointer behavior without an arbitrary raw-coordinate multiplier. Clickfinger mode uses libinput's built-in one/two/three-finger left/right/middle mapping; this API baseline does not expose a separate clickfinger remap. Sticky drag-lock and clickfinger remapping require newer libinput APIs than the shared-binary build baseline, so they are not offered. A device may not support every option; libinput rejects unsupported overrides and Manguesechee logs a warning without changing that device's remaining defaults. Tap-to-click and natural scrolling are not forced on: omit them to preserve native defaults. All detected touchpads share this section; per-device configuration is intentionally deferred.
+- **Disable while typing limitation** — libinput's DWT option is applied to each touchpad and works when the libinput seat receives keyboard activity. During remote forwarding, Manguesechee's existing raw evdev keyboard reader holds an exclusive `EVIOCGRAB`; that intentionally prevents libinput's separate keyboard handle from seeing those keystrokes. Consequently, do not rely on libinput DWT to suppress touchpad movement while remote typing is active. The setting remains useful in local-control mode; full remote DWT would require a coordinated keyboard-activity bridge without replacing the existing raw keyboard path.
+- **Legacy touchpad tuning** — Existing `touchpad_sensitivity` and `touchpad_hysteresis` values under `[input]` still load, and non-default values are retained when old configuration files are saved, but both fields are deprecated and ignored. Their raw-evdev meaning is not reinterpreted and there is no second legacy gesture engine. The old `[input.touchpad].motion_scale` setting is retained only for compatibility with existing configuration files and is ignored. Touchpad movement now uses libinput's accelerated deltas.
+- **Mouse and switching** — Touchpad settings never change ordinary mouse behavior. The default `switch_delay_ms = 150` with `edge_velocity_threshold = 0` disables single-event flick switching and requires a short edge dwell instead.
+
 - **Screen** — The agent uses detected dimensions when available and falls back to `[screen]`. A standalone agent accepts `--width` and `--height` to override detection.
 - **Hotkeys** — The configurable bindings affect the controller. The built-in **Ctrl+Alt+Escape** remains available even if you change `emergency_escape`.
 - **Errors** — An unreadable or invalid `config.toml` stops the agent with a message; it is never replaced by defaults.

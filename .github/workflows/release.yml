@@ -1,70 +1,204 @@
 name: Release
 
 on:
+  pull_request:
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-and-release:
-    name: Build & Package (.deb / .rpm)
-    runs-on: ubuntu-latest
-
+  build:
+    name: Build Linux packages and shared bundle (glibc 2.35)
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository
+      - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install build dependencies
+      - name: Build and test in Ubuntu 22.04 userspace
+        shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libfontconfig1-dev \
-            libxkbcommon-dev \
-            dpkg \
-            rpm
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            --env GITHUB_REF \
+            --env GITHUB_REF_NAME \
+            ubuntu:22.04 \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                binutils build-essential ca-certificates curl dpkg-dev file \
+                libfontconfig1-dev libxkbcommon-dev libinput-dev pkg-config rpm tar gzip jq
 
-      - name: Verify that the tag matches every declared version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          source dist/platform.sh
-          crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].version' | sort -u)
-          if [[ "v$package_version" != "$GITHUB_REF_NAME" || "$crates" != "$package_version" ]]; then
-            echo "tag $GITHUB_REF_NAME, package $package_version, crates $crates" >&2
-            exit 1
-          fi
+              useradd --create-home --uid 1001 --shell /bin/bash builder
+              chown -R builder:builder /workspace
+              mkdir -p /opt/rustup /opt/cargo
+              export RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --profile minimal --default-toolchain 1.92.0 --component rustfmt
+              chmod -R a+rX /opt/rustup /opt/cargo
+              chown -R builder:builder /opt/rustup /opt/cargo
 
-      - name: Test the released commit
-        run: XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" cargo test --workspace --locked
+              # Run compiler, tests, and packaging as an ordinary user. Some
+              # filesystem-permission tests correctly fail when executed as root.
+              builder() {
+                runuser -u builder -- env \
+                  HOME=/home/builder \
+                  RUSTUP_HOME=/opt/rustup \
+                  CARGO_HOME=/opt/cargo \
+                  PATH="/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+                  GITHUB_REF="$GITHUB_REF" \
+                  GITHUB_REF_NAME="$GITHUB_REF_NAME" \
+                  "$@"
+              }
 
-      - name: Make scripts executable
-        run: chmod +x dist/*.sh
+              rustc_version="$(builder rustc --version)"
+              cargo_version="$(builder cargo --version)"
+              echo "$rustc_version"
+              echo "$cargo_version"
+              for script in dist/*.sh dist/linux/*.sh; do bash -n "$script"; done
+              ./dist/install-from-source.sh --help >/dev/null
+              ./dist/linux/install-prebuilt.sh --help >/dev/null
+              if ./dist/linux/install-prebuilt.sh >/tmp/prebuilt-installer.log 2>&1; then
+                echo "error: prebuilt installer accepted missing required options" >&2
+                exit 1
+              fi
+              grep -Fq -- "--user is required" /tmp/prebuilt-installer.log
+              if ./dist/linux/install-prebuilt.sh --user builder >/tmp/prebuilt-installer.log 2>&1; then
+                echo "error: prebuilt installer accepted a missing access mode" >&2
+                exit 1
+              fi
+              grep -Fq -- "--access is required" /tmp/prebuilt-installer.log
+              builder cargo fmt --all -- --check
+              xdg_config="$(builder mktemp -d)"
+              xdg_cache="$(builder mktemp -d)"
+              builder env XDG_CONFIG_HOME="$xdg_config" XDG_CACHE_HOME="$xdg_cache" \
+                cargo test --workspace --locked
+              builder cargo build --release --workspace --locked
 
-      - name: Build Debian package (.deb)
-        run: ./dist/package.sh --deb
+              if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+                source dist/platform.sh
+                crates="$(builder cargo metadata --no-deps --format-version 1 | jq -r ".packages[].version" | sort -u)"
+                if [[ "v$package_version" != "$GITHUB_REF_NAME" || "$crates" != "$package_version" ]]; then
+                  echo "tag $GITHUB_REF_NAME, package $package_version, crates $crates" >&2
+                  exit 1
+                fi
+              fi
 
-      - name: Build RedHat package (.rpm)
-        run: ./dist/package.sh --rpm
+              builder env MANGUESECHEE_SKIP_BUILD=1 ./dist/package.sh --deb
+              builder env MANGUESECHEE_SKIP_BUILD=1 ./dist/package.sh --rpm
+              builder ./dist/bundle.sh "$PWD/dist"
+              builder ./dist/check-glibc.sh 2.35 \
+                target/release/manguesechee-agent \
+                target/release/manguesechee-cli \
+                target/release/manguesechee-ui
 
-      - name: Inspect generated artifacts
-        run: |
-          find dist -maxdepth 2 -type f \( -name "*.deb" -o -name "*.rpm" \) -exec ls -lh {} +
+              builder dpkg-deb --info dist/*.deb
+              builder rpm -qpl dist/*.rpm
+              bundle="$(find dist -maxdepth 1 -name '*-linux-x86_64-glibc2.35.tar.gz' -print -quit)"
+              test -n "$bundle"
+              bundle_listing="$(tar -tzf "$bundle")"
+              for path in bin/manguesechee-agent bin/manguesechee-cli bin/manguesechee-ui install-prebuilt.sh share/udev/rules.d/70-manguesechee-input.rules; do
+                grep -Eq "/$path$" <<<"$bundle_listing"
+              done
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
+              {
+                echo "Build userspace: Ubuntu 22.04"
+                echo "Architecture: $(uname -m)"
+                echo "GLIBC baseline: 2.35"
+                echo "$rustc_version"
+                echo "$cargo_version"
+                for binary in target/release/manguesechee-agent target/release/manguesechee-cli target/release/manguesechee-ui; do
+                  echo
+                  echo "[$binary]"
+                  readelf -W --version-info "$binary" | grep -oE "GLIBC_[0-9]+(\\.[0-9]+)*" | sort -Vu | tail -n 1 || true
+                  ldd "$binary"
+                done
+              } > dist/BUILD-INFO.txt
+
+              (cd dist && sha256sum *.deb *.rpm *.tar.gz > SHA256SUMS)
+              test -s dist/SHA256SUMS
+            '
+
+      - name: Upload downloadable build assets
+        uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: release-assets
+          path: |
             dist/*.deb
             dist/*.rpm
-            dist/*/*.rpm
+            dist/*.tar.gz
+            dist/BUILD-INFO.txt
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+  compatibility:
+    name: Runtime compatibility (${{ matrix.image }})
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - 'ubuntu:24.04'
+          - 'debian:trixie-slim'
+    steps:
+      - name: Download shared binary bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Check runtime shared libraries in target userspaces
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE/release-assets:/artifacts:ro" \
+            "$IMAGE" \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends libc-bin libgcc-s1 libstdc++6 libfontconfig1 libxkbcommon0 libinput10
+              bundle="$(find /artifacts -maxdepth 1 -name "*.tar.gz" -print -quit)"
+              test -n "$bundle"
+              mkdir -p /tmp/manguesechee
+              tar -xzf "$bundle" -C /tmp/manguesechee
+              root="$(find /tmp/manguesechee -mindepth 1 -maxdepth 1 -type d -print -quit)"
+              for binary in manguesechee-agent manguesechee-cli manguesechee-ui; do
+                test -x "$root/bin/$binary"
+                dependencies="$(ldd "$root/bin/$binary" 2>&1)"
+                if grep -q "not found" <<<"$dependencies"; then
+                  printf "%s\n" "$dependencies" >&2
+                  exit 1
+                fi
+              done
+              "$root/bin/manguesechee-cli" --version
+            '
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build, compatibility]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download build assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
           generate_release_notes: true
           draft: false
           prerelease: false

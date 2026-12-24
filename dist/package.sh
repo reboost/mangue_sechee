@@ -59,6 +59,11 @@ case "$FORMAT" in
       echo "  Install via: sudo apt install -y pkg-config libfontconfig1-dev libxkbcommon-dev"
       exit 1
     fi
+    if ! pkg-config --exists libinput 2>/dev/null; then
+      echo "error: libinput development libraries not found."
+      echo "  Install via: sudo apt install -y libinput-dev"
+      exit 1
+    fi
     ;;
   rpm)
     if ! command -v rpmbuild &>/dev/null; then
@@ -70,15 +75,24 @@ case "$FORMAT" in
       echo "  Install via: sudo dnf install -y pkgconf-pkg-config fontconfig-devel libxkbcommon-devel"
       exit 1
     fi
+    if ! pkg-config --exists libinput 2>/dev/null; then
+      echo "error: libinput development libraries not found."
+      echo "  Install via: sudo dnf install -y libinput-devel"
+      exit 1
+    fi
     ;;
 esac
 
 # ── Build release binaries ────────────────────────────────────────────────────
 
 echo ""
-echo "==> Building release binaries…"
-cd "$REPO_ROOT"
-cargo build --release --workspace --locked
+if [[ "${MANGUESECHEE_SKIP_BUILD:-0}" == "1" ]]; then
+  echo "==> Using the existing release binaries (MANGUESECHEE_SKIP_BUILD=1)…"
+else
+  echo "==> Building release binaries…"
+  cd "$REPO_ROOT"
+  cargo build --release --workspace --locked
+fi
 
 AGENT_BIN="$REPO_ROOT/target/release/manguesechee-agent"
 UI_BIN="$REPO_ROOT/target/release/manguesechee-ui"
@@ -130,7 +144,7 @@ Package: manguesechee
 Version: $VERSION
 Architecture: $ARCH_DEB
 Maintainer: $MAINTAINER
-Depends: libc6, libgcc-s1, libfontconfig1, libxkbcommon0
+Depends: libc6, libgcc-s1, libfontconfig1, libxkbcommon0, libinput10
 Recommends: wl-clipboard, xclip, libnotify-bin
 Description: $DESCRIPTION
 Homepage: $URL
@@ -187,6 +201,7 @@ Summary:        $DESCRIPTION
 License:        $LICENSE
 URL:            $URL
 BuildArch:      $ARCH_RPM
+Requires:       libinput
 Recommends:     wl-clipboard, xclip, libnotify
 
 %description

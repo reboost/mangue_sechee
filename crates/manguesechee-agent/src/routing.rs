@@ -401,15 +401,23 @@ fn peer_of<'a>(peers: &'a [PeerInfo], id: &str, address: &str) -> Option<&'a Pee
     by_id.or_else(|| peers.iter().find(|p| p.address == address))
 }
 
-async fn next_input(group: &mut Option<Group>) -> (Option<Report>, Option<(u64, InputEvent)>) {
+async fn next_input(
+    group: &mut Option<Group>,
+) -> (
+    Option<Report>,
+    Option<(u64, InputEvent)>,
+    Option<crate::capture::ScanResult>,
+) {
     let Some(group) = group else {
         return std::future::pending().await;
     };
-    // Reports first: a lost device or a confirmed grab outranks queued input.
+    // Reports and input outrank scan completion so device maintenance never
+    // takes priority over pointer/keyboard event forwarding.
     tokio::select! {
         biased;
-        report = group.reports.recv() => (report, None),
-        event = group.events.recv() => (None, event),
+        report = group.reports.recv() => (report, None, None),
+        event = group.events.recv() => (None, event, None),
+        scan = group.scans.recv() => (None, None, scan),
     }
 }
 
@@ -417,6 +425,7 @@ pub fn spawn(opts: &Opts, cfg: &config::Config, state: SharedState) -> Control {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mouse = opts.mouse_path.clone();
     let keyboard = opts.keyboard_path.clone();
+    let touchpad_settings = cfg.input.touchpad;
     let edge = EdgeDetector::new(opts.screen_width.max(1), opts.screen_height.max(1))
         .with_settings(
             cfg.input.corner_deadzone_px,
@@ -442,7 +451,8 @@ pub fn spawn(opts: &Opts, cfg: &config::Config, state: SharedState) -> Control {
                                 router.grab.subscribe(),
                                 mouse.clone(),
                                 keyboard.clone(),
-                            );
+                            )
+                            .with_touchpad_settings(touchpad_settings);
                             new.scan();
                             group = Some(new);
                         }
@@ -454,7 +464,7 @@ pub fn spawn(opts: &Opts, cfg: &config::Config, state: SharedState) -> Control {
                     }
                 }
                 input = next_input(&mut group) => match input {
-                    (Some(report), _) => {
+                    (Some(report), _, _) => {
                         if matches!(report, Report::Lost { .. }) {
                             if let Some(group) = &mut group {
                                 group.lost();
@@ -462,8 +472,13 @@ pub fn spawn(opts: &Opts, cfg: &config::Config, state: SharedState) -> Control {
                         }
                         router.report(report, &state);
                     }
-                    (None, Some((device, event))) => router.input(device, event, &state),
-                    (None, None) => {}
+                    (_, Some((device, event)), _) => router.input(device, event, &state),
+                    (_, _, Some(scan)) => {
+                        if let Some(group) = &mut group {
+                            group.apply_scan_result(scan);
+                        }
+                    }
+                    _ => {}
                 },
             }
             if router.routes.is_empty() && group.is_some() {

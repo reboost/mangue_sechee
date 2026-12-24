@@ -168,6 +168,82 @@ mod tests {
     }
 
     #[test]
+    fn input_defaults_preserve_libinput_touchpad_hardware_defaults() {
+        let input: InputConfig = toml::from_str("enabled = true").unwrap();
+        assert_eq!(input.touchpad, TouchpadConfig::default());
+        assert_eq!(input.touchpad.motion_scale, None);
+        assert_eq!(input.touchpad_sensitivity, 1.0);
+        assert_eq!(input.touchpad_hysteresis, 1.0);
+        assert_eq!(input.switch_delay_ms, 150);
+        assert_eq!(input.edge_velocity_threshold, 0);
+
+        let encoded = toml::to_string(&input).unwrap();
+        assert!(!encoded.contains("touchpad_sensitivity"));
+        assert!(!encoded.contains("touchpad_hysteresis"));
+        let decoded: InputConfig = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded.touchpad, TouchpadConfig::default());
+    }
+
+    #[test]
+    fn touchpad_toml_overrides_are_optional_and_round_trip() {
+        let cfg: Config = toml::from_str(
+            r#"
+            [input]
+            enabled = true
+            [input.touchpad]
+            motion_scale = 1.5
+            tap_to_click = true
+            tap_button_map = "left-middle-right"
+            natural_scroll = true
+            scroll_method = "two-finger"
+            click_method = "clickfinger"
+            disable_while_typing = false
+            tap_drag = true
+            tap_drag_lock = "timeout"
+            scroll_button = 274
+            middle_button_emulation = false
+            left_handed = true
+            "#,
+        )
+        .unwrap();
+
+        let options = cfg.input.touchpad;
+        assert_eq!(options.motion_scale, Some(1.5));
+        assert_eq!(options.tap_to_click, Some(true));
+        assert_eq!(
+            options.tap_button_map,
+            Some(TouchpadTapButtonMap::LeftMiddleRight)
+        );
+        assert_eq!(options.natural_scroll, Some(true));
+        assert_eq!(options.scroll_method, Some(TouchpadScrollMethod::TwoFinger));
+        assert_eq!(options.click_method, Some(TouchpadClickMethod::Clickfinger));
+        assert_eq!(options.disable_while_typing, Some(false));
+        assert_eq!(options.tap_drag, Some(true));
+        assert_eq!(options.tap_drag_lock, Some(TouchpadTapDragLock::Timeout));
+        assert_eq!(options.scroll_button, Some(274));
+        assert_eq!(options.middle_button_emulation, Some(false));
+        assert_eq!(options.left_handed, Some(true));
+
+        let encoded = toml::to_string(&cfg).unwrap();
+        let decoded: Config = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded.input.touchpad, options);
+    }
+
+    #[test]
+    fn deprecated_touchpad_tuning_values_are_loaded_without_reinterpretation() {
+        let input: InputConfig =
+            toml::from_str("touchpad_sensitivity = 0.7\ntouchpad_hysteresis = 1.5").unwrap();
+        assert_eq!(input.touchpad_sensitivity, 0.7);
+        assert_eq!(input.touchpad_hysteresis, 1.5);
+        assert_eq!(input.touchpad, TouchpadConfig::default());
+
+        let encoded = toml::to_string(&input).unwrap();
+        let reloaded: InputConfig = toml::from_str(&encoded).unwrap();
+        assert_eq!(reloaded.touchpad_sensitivity, 0.7);
+        assert_eq!(reloaded.touchpad_hysteresis, 1.5);
+    }
+
+    #[test]
     fn provisional_entry_adopts_the_verified_identity() {
         let mut cfg = Config {
             peers: vec![PeerConfig::with_coords(
@@ -344,6 +420,79 @@ impl Default for NetworkConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TouchpadTapButtonMap {
+    LeftRightMiddle,
+    LeftMiddleRight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TouchpadClickMethod {
+    ButtonAreas,
+    Clickfinger,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TouchpadScrollMethod {
+    None,
+    TwoFinger,
+    Edge,
+    OnButtonDown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TouchpadTapDragLock {
+    Disabled,
+    Timeout,
+}
+
+/// Optional libinput touchpad overrides. None preserves the device's native
+/// defaults, including hardware-specific behavior and unsupported features.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TouchpadConfig {
+    /// Deprecated compatibility setting. Touchpad motion now uses libinput's
+    /// accelerated deltas; this value is retained when reading older configs
+    /// but intentionally has no effect.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub motion_scale: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tap_to_click: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tap_button_map: Option<TouchpadTapButtonMap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tap_drag: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tap_drag_lock: Option<TouchpadTapDragLock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub natural_scroll: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll_method: Option<TouchpadScrollMethod>,
+    /// Linux input-event button code for the on-button-down scroll method.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll_button: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub click_method: Option<TouchpadClickMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disable_while_typing: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub middle_button_emulation: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_handed: Option<bool>,
+}
+
+fn default_touchpad_tuning() -> f32 {
+    1.0
+}
+
+fn is_default_touchpad_tuning(value: &f32) -> bool {
+    *value == 1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InputConfig {
@@ -354,6 +503,19 @@ pub struct InputConfig {
     pub corner_deadzone_px: u32,
     pub cursor_locked: bool,
     pub edge_velocity_threshold: u32,
+    /// Deprecated compatibility value; retained when non-default, but ignored.
+    #[serde(
+        default = "default_touchpad_tuning",
+        skip_serializing_if = "is_default_touchpad_tuning"
+    )]
+    pub touchpad_sensitivity: f32,
+    /// Deprecated compatibility value; retained when non-default, but ignored.
+    #[serde(
+        default = "default_touchpad_tuning",
+        skip_serializing_if = "is_default_touchpad_tuning"
+    )]
+    pub touchpad_hysteresis: f32,
+    pub touchpad: TouchpadConfig,
 }
 
 impl Default for InputConfig {
@@ -362,10 +524,13 @@ impl Default for InputConfig {
             enabled: true,
             mouse_device: None,
             keyboard_device: None,
-            switch_delay_ms: 0,
+            switch_delay_ms: 150,
             corner_deadzone_px: 50,
             cursor_locked: false,
-            edge_velocity_threshold: 20,
+            edge_velocity_threshold: 0,
+            touchpad_sensitivity: 1.0,
+            touchpad_hysteresis: 1.0,
+            touchpad: TouchpadConfig::default(),
         }
     }
 }
