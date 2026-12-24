@@ -480,11 +480,17 @@ mod tests {
 
         source.y = (2160.0 - 1.0) * 0.375;
         destination.y = (1080.0 - 1.0) * 0.375;
-        assert!((source.current_ratio(Edge::Right) - destination.current_ratio(Edge::Left)).abs() < 0.001);
+        assert!(
+            (source.current_ratio(Edge::Right) - destination.current_ratio(Edge::Left)).abs()
+                < 0.001
+        );
 
         source.x = (3840.0 - 1.0) * 0.625;
         destination.x = (1920.0 - 1.0) * 0.625;
-        assert!((source.current_ratio(Edge::Top) - destination.current_ratio(Edge::Bottom)).abs() < 0.001);
+        assert!(
+            (source.current_ratio(Edge::Top) - destination.current_ratio(Edge::Bottom)).abs()
+                < 0.001
+        );
     }
 
     #[test]

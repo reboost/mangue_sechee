@@ -161,9 +161,7 @@ fn parse_kscreen_doctor_output(s: &str) -> Option<(u32, u32)> {
 
 /// Return the size of the smallest desktop-space rectangle containing all
 /// enabled output rectangles. Coordinates may be negative.
-fn bounding_size(
-    rectangles: impl IntoIterator<Item = (i64, i64, u32, u32)>,
-) -> Option<(u32, u32)> {
+fn bounding_size(rectangles: impl IntoIterator<Item = (i64, i64, u32, u32)>) -> Option<(u32, u32)> {
     let mut bounds: Option<(i64, i64, i64, i64)> = None;
     for (x, y, width, height) in rectangles {
         if width == 0 || height == 0 {
@@ -299,7 +297,11 @@ fn parse_wlr_randr_geometry(s: &str) -> Option<(u32, u32)> {
         if trimmed.is_empty() {
             continue;
         }
-        if line.chars().next().is_some_and(|character| !character.is_whitespace()) {
+        if line
+            .chars()
+            .next()
+            .is_some_and(|character| !character.is_whitespace())
+        {
             if let Some(output) = current.take().and_then(rectangle) {
                 rectangles.push(output);
             }

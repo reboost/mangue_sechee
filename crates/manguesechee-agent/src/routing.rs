@@ -116,7 +116,10 @@ impl Router {
     fn settle(&mut self) {
         if self.active.is_none() && self.pending.is_none() && *self.grab.borrow() != 0 {
             self.grab.send_replace(0);
-            self.edge.lock().unwrap().arm_cooldown(Duration::from_millis(500));
+            self.edge
+                .lock()
+                .unwrap()
+                .arm_cooldown(Duration::from_millis(500));
         }
     }
 
@@ -781,8 +784,15 @@ mod tests {
             let mut edge = r.edge.lock().unwrap();
             assert_eq!(edge.x, 1919.0);
             assert_eq!(edge.y, 321.0);
-            assert_eq!(edge.update(200, 0), None, "return cooldown suppresses bounce-back");
-            assert_eq!(edge.x, 1919.0, "suppression must not invent an inset position");
+            assert_eq!(
+                edge.update(200, 0),
+                None,
+                "return cooldown suppresses bounce-back"
+            );
+            assert_eq!(
+                edge.x, 1919.0,
+                "suppression must not invent an inset position"
+            );
         }
     }
 
