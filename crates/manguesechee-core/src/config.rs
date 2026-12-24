@@ -455,7 +455,9 @@ pub enum TouchpadTapDragLock {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TouchpadConfig {
-    /// Multiplier for unaccelerated touchpad deltas before peer-side pointer acceleration.
+    /// Deprecated compatibility setting. Touchpad motion now uses libinput's
+    /// accelerated deltas; this value is retained when reading older configs
+    /// but intentionally has no effect.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub motion_scale: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
