@@ -9,6 +9,7 @@ use manguesechee_core::{
 use manguesechee_input::{HotkeyAction, HotkeyMatcher};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::sync::{mpsc, watch};
@@ -63,7 +64,7 @@ struct Router {
     grab: watch::Sender<u64>,
     epoch: u64,
     hotkeys: HotkeyMatcher,
-    edge: EdgeDetector,
+    edge: Arc<Mutex<EdgeDetector>>,
     /// Keys physically down, per device.
     down: BTreeSet<(u64, u16)>,
     /// A shortcut pressed while local, run once every key is up: grabbing
@@ -72,7 +73,7 @@ struct Router {
 }
 
 impl Router {
-    fn new(hotkeys: HotkeyMatcher, edge: EdgeDetector) -> Self {
+    fn new(hotkeys: HotkeyMatcher, edge: Arc<Mutex<EdgeDetector>>) -> Self {
         Self {
             routes: BTreeMap::new(),
             active: None,
@@ -115,7 +116,10 @@ impl Router {
     fn settle(&mut self) {
         if self.active.is_none() && self.pending.is_none() && *self.grab.borrow() != 0 {
             self.grab.send_replace(0);
-            self.edge.arm_cooldown(Duration::from_millis(500));
+            self.edge
+                .lock()
+                .unwrap()
+                .arm_cooldown(Duration::from_millis(500));
         }
     }
 
@@ -312,7 +316,10 @@ impl Router {
                 {
                     self.cross(state, edge, ratio);
                     if self.active.is_none() {
-                        self.edge.place_at_entry_ratio(&edge.opposite(), ratio);
+                        self.edge
+                            .lock()
+                            .unwrap()
+                            .arm_cooldown(Duration::from_millis(1500));
                     }
                 }
             }
@@ -376,16 +383,21 @@ impl Router {
             None if self.pending.is_some() => {}
             None => {
                 if let InputEvent::MouseMove { dx, dy } = event {
-                    let s = state.lock().unwrap();
-                    self.edge.set_locked(s.cursor_locked);
-                    self.edge
-                        .set_switch_delay(Duration::from_millis(s.edge_delay_ms.into()));
-                    drop(s);
-                    if let Some(exit) = self.edge.update(dx, dy) {
-                        let ratio = self.edge.current_ratio(exit);
+                    let (locked, delay_ms) = {
+                        let s = state.lock().unwrap();
+                        (s.cursor_locked, s.edge_delay_ms)
+                    };
+                    let crossing = {
+                        let mut edge = self.edge.lock().unwrap();
+                        edge.set_locked(locked);
+                        edge.set_switch_delay(Duration::from_millis(delay_ms.into()));
+                        edge.update(dx, dy)
+                            .map(|exit| (exit, edge.current_ratio(exit)))
+                    };
+                    if let Some((exit, ratio)) = crossing {
                         self.cross(state, exit, Some(ratio));
                         if self.active.is_none() && self.pending.is_none() {
-                            self.edge.reject(exit);
+                            self.edge.lock().unwrap().reject(exit);
                         }
                     }
                 }
@@ -421,18 +433,16 @@ async fn next_input(
     }
 }
 
-pub fn spawn(opts: &Opts, cfg: &config::Config, state: SharedState) -> Control {
+pub fn spawn(
+    opts: &Opts,
+    cfg: &config::Config,
+    state: SharedState,
+    edge: Arc<Mutex<EdgeDetector>>,
+) -> Control {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mouse = opts.mouse_path.clone();
     let keyboard = opts.keyboard_path.clone();
     let touchpad_settings = cfg.input.touchpad;
-    let edge = EdgeDetector::new(opts.screen_width.max(1), opts.screen_height.max(1))
-        .with_settings(
-            cfg.input.corner_deadzone_px,
-            cfg.input.switch_delay_ms,
-            cfg.input.cursor_locked,
-            cfg.input.edge_velocity_threshold,
-        );
     let mut router = Router::new(HotkeyMatcher::from_config(&cfg.hotkeys), edge);
     tokio::spawn(async move {
         let mut group: Option<Group> = None;
@@ -513,7 +523,7 @@ mod tests {
     fn router() -> Router {
         Router::new(
             HotkeyMatcher::from_config(&Default::default()),
-            EdgeDetector::new(1920, 1080),
+            Arc::new(Mutex::new(EdgeDetector::new(1920, 1080))),
         )
     }
 
@@ -743,6 +753,49 @@ mod tests {
             r.forward(InputEvent::MouseMove { dx: 1, dy: 0 });
         }
         assert!(r.routes.is_empty() && r.active.is_none() && *r.grab.borrow() == 0);
+    }
+
+    #[test]
+    fn return_control_preserves_the_local_edge_estimate() {
+        let mut r = router();
+        let s: SharedState = Default::default();
+        let _b = add(&mut r, &s, "B", 1, 1);
+        ready(&mut r, &s, 1, Kind::Keyboard);
+
+        {
+            let mut edge = r.edge.lock().unwrap();
+            assert_eq!(edge.update(959, -219), None);
+            assert_eq!(edge.x(), 1919.0);
+            assert_eq!(edge.y(), 321.0);
+        }
+        r.cross(&s, Edge::Right, None);
+        confirm(&mut r, &s, 1);
+        r.command(
+            Command::Returned {
+                id: "B".into(),
+                session: [1; 32],
+                edge: Edge::Left,
+                ratio: Some(0.1),
+            },
+            &s,
+        );
+
+        assert!(r.active.is_none());
+        {
+            let mut edge = r.edge.lock().unwrap();
+            assert_eq!(edge.x(), 1919.0);
+            assert_eq!(edge.y(), 321.0);
+            assert_eq!(
+                edge.update(200, 0),
+                None,
+                "return cooldown suppresses bounce-back"
+            );
+            assert_eq!(
+                edge.x(),
+                1919.0,
+                "suppression must not invent an inset position"
+            );
+        }
     }
 
     #[test]

@@ -31,7 +31,7 @@ mod session;
 use anyhow::Context;
 use manguesechee_core::config;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tracing::{info, warn};
 
 #[derive(Debug, Clone)]
@@ -107,7 +107,16 @@ async fn main() -> anyhow::Result<()> {
     let (broadcast_tx, _) =
         tokio::sync::broadcast::channel::<manguesechee_core::protocol::Message>(16);
 
-    let router = routing::spawn(&opts, &cfg, ipc_state.clone());
+    let edge = Arc::new(Mutex::new(
+        crate::edge::EdgeDetector::new(opts.screen_width.max(1), opts.screen_height.max(1))
+            .with_settings(
+                cfg.input.corner_deadzone_px,
+                cfg.input.switch_delay_ms,
+                cfg.input.cursor_locked,
+                cfg.input.edge_velocity_threshold,
+            ),
+    ));
+    let router = routing::spawn(&opts, &cfg, ipc_state.clone(), edge.clone());
     ipc_state.lock().unwrap().router = Some(router.clone());
     let ipc = tokio::spawn(ipc_server::run(
         Arc::clone(&ipc_state),
@@ -149,7 +158,7 @@ async fn main() -> anyhow::Result<()> {
         server::Local {
             name: identity.name,
             id: identity.id,
-            screen: (opts.screen_width, opts.screen_height),
+            edge,
             port: opts.port,
             state: Arc::clone(&ipc_state),
             connect_tx,

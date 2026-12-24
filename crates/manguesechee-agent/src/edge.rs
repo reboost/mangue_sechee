@@ -111,48 +111,13 @@ impl EdgeDetector {
     /// (e.g. after hotkey jumps to prevent sensor jitter from fighting focus).
     pub fn arm_cooldown(&mut self, duration: Duration) {
         self.contact_start = None;
-        self.entry_cooldown = Some((Instant::now(), duration));
-    }
-
-    /// Position the cursor at the entry point for an incoming crossing,
-    /// optionally preserving the normalized perpendicular ratio from the source screen.
-    /// Leaves a comfortable margin inside the screen and arms a 400ms cooldown
-    /// to prevent cursor bounce-back from entry jitter or touchpad inertia.
-    pub fn place_at_entry_ratio(&mut self, from_edge: &Edge, ratio: Option<f32>) {
-        let margin_x = (self.width * 0.20).clamp(350.0, 600.0);
-        let margin_y = (self.height * 0.20).clamp(350.0, 600.0);
-        match from_edge {
-            Edge::Right => {
-                self.x = (self.width - margin_x).max(0.0);
-                if let Some(r) = ratio {
-                    self.y = (r as f64 * (self.height - 1.0)).clamp(0.0, self.height - 1.0);
-                }
-            }
-            Edge::Left => {
-                self.x = margin_x.min(self.width - 1.0);
-                if let Some(r) = ratio {
-                    self.y = (r as f64 * (self.height - 1.0)).clamp(0.0, self.height - 1.0);
-                }
-            }
-            Edge::Bottom => {
-                self.y = (self.height - margin_y).max(0.0);
-                if let Some(r) = ratio {
-                    self.x = (r as f64 * (self.width - 1.0)).clamp(0.0, self.width - 1.0);
-                }
-            }
-            Edge::Top => {
-                self.y = margin_y.min(self.height - 1.0);
-                if let Some(r) = ratio {
-                    self.x = (r as f64 * (self.width - 1.0)).clamp(0.0, self.width - 1.0);
-                }
-            }
-        }
-        self.contact_start = None;
-        self.entry_cooldown = Some((Instant::now(), Duration::from_millis(1500)));
-    }
-
-    pub fn place_at_entry(&mut self, from_edge: &Edge) {
-        self.place_at_entry_ratio(from_edge, None);
+        let now = Instant::now();
+        let existing_expiry = self
+            .entry_cooldown
+            .map(|(started, current)| started + current)
+            .unwrap_or(now);
+        let expiry = existing_expiry.max(now + duration);
+        self.entry_cooldown = Some((now, expiry.saturating_duration_since(now)));
     }
 
     /// Position the cursor at the center of the screen (e.g. for teleport jump or emergency breakout).
@@ -173,6 +138,19 @@ impl EdgeDetector {
             Edge::Top => self.y = 0.0,
         }
         self.contact_start = None;
+    }
+
+    /// Clamp the estimate to the edge just crossed, matching compositor boundary
+    /// clamping before the next device event is processed.
+    fn crossed(&mut self, edge: Edge) -> Option<Edge> {
+        self.contact_start = None;
+        match edge {
+            Edge::Right => self.x = self.width - 1.0,
+            Edge::Left => self.x = 0.0,
+            Edge::Bottom => self.y = self.height - 1.0,
+            Edge::Top => self.y = 0.0,
+        }
+        Some(edge)
     }
 
     /// Apply a relative mouse delta.
@@ -247,14 +225,12 @@ impl EdgeDetector {
         // Check entry cooldown to avoid immediately bouncing back through entry edge
         if let Some((cooldown_start, cooldown_dur)) = self.entry_cooldown {
             if cooldown_start.elapsed() < cooldown_dur {
-                let margin_x = (self.width * 0.20).clamp(350.0, 600.0);
-                let margin_y = (self.height * 0.20).clamp(350.0, 600.0);
                 if let Some(c) = candidate {
                     match c {
-                        Edge::Right => self.x = (self.width - margin_x).max(0.0),
-                        Edge::Left => self.x = margin_x.min(self.width - 1.0),
-                        Edge::Bottom => self.y = (self.height - margin_y).max(0.0),
-                        Edge::Top => self.y = margin_y.min(self.height - 1.0),
+                        Edge::Right => self.x = self.width - 1.0,
+                        Edge::Left => self.x = 0.0,
+                        Edge::Bottom => self.y = self.height - 1.0,
+                        Edge::Top => self.y = 0.0,
                     }
                     candidate = None;
                 }
@@ -285,19 +261,16 @@ impl EdgeDetector {
 
                 if is_fast {
                     // Fast flick into edge: cross immediately
-                    self.contact_start = None;
-                    Some(edge)
+                    self.crossed(edge)
                 } else if self.velocity_threshold == 0.0 {
                     // Velocity gating disabled (legacy behavior)
                     if self.switch_delay.as_millis() == 0 {
-                        self.contact_start = None;
-                        Some(edge)
+                        self.crossed(edge)
                     } else {
                         match self.contact_start {
                             Some((contact_edge, start_time)) if contact_edge == edge => {
                                 if start_time.elapsed() >= self.switch_delay {
-                                    self.contact_start = None;
-                                    Some(edge)
+                                    self.crossed(edge)
                                 } else {
                                     clamp_to_edge(
                                         &mut self.x,
@@ -333,8 +306,7 @@ impl EdgeDetector {
                         match self.contact_start {
                             Some((contact_edge, start_time)) if contact_edge == edge => {
                                 if start_time.elapsed() >= self.switch_delay {
-                                    self.contact_start = None;
-                                    Some(edge)
+                                    self.crossed(edge)
                                 } else {
                                     clamp_to_edge(
                                         &mut self.x,
@@ -406,15 +378,17 @@ mod tests {
     }
 
     #[test]
-    fn test_place_at_entry_and_cooldown() {
-        let mut detector = EdgeDetector::new(1920, 1080);
-        detector.place_at_entry(&Edge::Left);
-        let expected_margin = (1920.0_f64 * 0.20).clamp(350.0, 600.0);
-        assert_eq!(detector.x, expected_margin);
+    fn cooldown_keeps_a_rejected_crossing_clamped_to_the_real_edge() {
+        let mut detector = EdgeDetector::new(1920, 1080).with_settings(0, 0, false, 0);
+        detector.x = 1910.0;
+        detector.y = 500.0;
+        assert_eq!(detector.update(20, 0), Some(Edge::Right));
+        assert_eq!(detector.x, 1919.0);
 
-        // Immediate leftward jitter within cooldown should be absorbed by cooldown
-        assert_eq!(detector.update(-500, 0), None);
-        assert_eq!(detector.x, expected_margin);
+        detector.arm_cooldown(Duration::from_millis(1500));
+        assert_eq!(detector.update(500, 0), None);
+        assert_eq!(detector.x, 1919.0);
+        assert_eq!(detector.y, 500.0);
     }
 
     #[test]
@@ -500,17 +474,42 @@ mod tests {
     }
 
     #[test]
-    fn test_place_at_entry_ratio_proportional_resolution() {
-        // Source is 4K (3840x2160), exited at Y = 1080 (50% down, ratio = 0.5)
-        // Destination is 1080p (1920x1080)
-        let mut dest_detector = EdgeDetector::new(1920, 1080);
-        dest_detector.place_at_entry_ratio(&Edge::Left, Some(0.5));
+    fn normalized_perpendicular_ratios_are_resolution_independent() {
+        let mut source = EdgeDetector::new(3840, 2160);
+        let mut destination = EdgeDetector::new(1920, 1080);
 
-        // Margin on X axis is 20% inside (clamped 350..600)
-        let expected_margin = (1920.0_f64 * 0.20).clamp(350.0, 600.0);
-        assert_eq!(dest_detector.x, expected_margin);
-        // Y coordinate lands precisely at 50% height of 1080p screen (1079 * 0.5)
-        assert!((dest_detector.y - 539.5).abs() < 1.0);
+        source.y = (2160.0 - 1.0) * 0.375;
+        destination.y = (1080.0 - 1.0) * 0.375;
+        assert!(
+            (source.current_ratio(Edge::Right) - destination.current_ratio(Edge::Left)).abs()
+                < 0.001
+        );
+
+        source.x = (3840.0 - 1.0) * 0.625;
+        destination.x = (1920.0 - 1.0) * 0.625;
+        assert!(
+            (source.current_ratio(Edge::Top) - destination.current_ratio(Edge::Bottom)).abs()
+                < 0.001
+        );
+    }
+
+    #[test]
+    fn successful_crossings_clamp_the_estimate_in_all_four_directions() {
+        let cases = [
+            (Edge::Right, 1910.0, 500.0, 20, 0, 1919.0, 500.0),
+            (Edge::Left, 10.0, 500.0, -20, 0, 0.0, 500.0),
+            (Edge::Bottom, 960.0, 1070.0, 0, 20, 960.0, 1079.0),
+            (Edge::Top, 960.0, 10.0, 0, -20, 960.0, 0.0),
+        ];
+
+        for (edge, x, y, dx, dy, expected_x, expected_y) in cases {
+            let mut detector = EdgeDetector::new(1920, 1080).with_settings(0, 0, false, 0);
+            detector.x = x;
+            detector.y = y;
+            assert_eq!(detector.update(dx, dy), Some(edge), "{edge:?}");
+            assert_eq!(detector.x, expected_x, "{edge:?} x");
+            assert_eq!(detector.y, expected_y, "{edge:?} y");
+        }
     }
 
     #[test]
@@ -526,6 +525,7 @@ mod tests {
         // High speed fling towards edge during cooldown is suppressed
         let crossed = detector.update(2000, 0);
         assert_eq!(crossed, None);
+        assert_eq!(detector.x, detector.width - 1.0);
     }
 
     #[test]

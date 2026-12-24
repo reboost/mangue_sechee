@@ -482,6 +482,13 @@ fn device_removed(handles: &Arc<Mutex<DeviceHandles>>, device: &input::Device) {
     debug!(node = %sysname, "libinput touchpad removed");
 }
 
+// Keep passive touchpad motion available to the local edge router without
+// duplicating local button or scroll events. A grabbed touchpad forwards all
+// translated pointer events to the remote machine.
+fn should_emit_touchpad_event(forward: bool, event: &InputEvent) -> bool {
+    forward || matches!(event, InputEvent::MouseMove { .. })
+}
+
 fn process_events(
     input: &mut Libinput,
     handles: &Arc<Mutex<DeviceHandles>>,
@@ -504,11 +511,11 @@ fn process_events(
                 let device = removed.device();
                 device_removed(handles, &device);
             }
-            Event::Pointer(pointer) if forward => {
+            Event::Pointer(pointer) => {
                 let device = pointer.device();
                 let sysname = device.sysname().to_owned();
 
-                // Do not forward pointer events from the same dispatch batch
+                // Do not process pointer events from the same dispatch batch
                 // that introduced a hotplugged device. It was not grabbed
                 // before that dispatch began and could have reached the local
                 // compositor.
@@ -516,13 +523,15 @@ fn process_events(
                     continue;
                 }
 
-                let managed = {
-                    let state = handles.lock().unwrap();
-                    state.grabbed && state.touchpads.contains(&sysname)
-                };
+                let managed = handles.lock().unwrap().touchpads.contains(&sysname);
                 if managed {
                     if let Some(event) = translate_pointer_event(pointer, motion) {
-                        translated.push(event);
+                        // While the compositor owns the touchpad, observe only
+                        // motion for local edge detection. Buttons and scrolling
+                        // stay local. Once grabbed, forward every pointer event.
+                        if should_emit_touchpad_event(forward, &event.event) {
+                            translated.push(event);
+                        }
                     }
                 }
             }
@@ -659,6 +668,24 @@ mod tests {
         assert!(!is_touchpad_device(true, Some("0")));
         assert!(!is_touchpad_device(true, None));
         assert!(!is_touchpad_device(false, Some("1")));
+    }
+
+    #[test]
+    fn ungrabbed_touchpad_reports_motion_only_for_local_edge_detection() {
+        let motion = InputEvent::MouseMove { dx: 1, dy: -1 };
+        let button = InputEvent::MouseButton {
+            button: MouseButton::Left,
+            pressed: true,
+        };
+        let scroll = InputEvent::MouseScroll { dx: 0.0, dy: 1.0 };
+
+        assert!(should_emit_touchpad_event(false, &motion));
+        assert!(!should_emit_touchpad_event(false, &button));
+        assert!(!should_emit_touchpad_event(false, &scroll));
+
+        assert!(should_emit_touchpad_event(true, &motion));
+        assert!(should_emit_touchpad_event(true, &button));
+        assert!(should_emit_touchpad_event(true, &scroll));
     }
 
     #[test]
