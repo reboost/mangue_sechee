@@ -7,7 +7,7 @@ use manguesechee_network::transport::{TcpReceiver, TcpSender};
 use manguesechee_network::{wrap, TcpTransport, Transport};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tracing::{error, info, warn};
@@ -87,7 +87,7 @@ const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct Local {
     pub name: String,
     pub id: String,
-    pub screen: (u32, u32),
+    pub edge: Arc<Mutex<EdgeDetector>>,
     pub port: u16,
     pub state: crate::ipc_server::SharedState,
     pub connect_tx: tokio::sync::mpsc::UnboundedSender<String>,
@@ -269,7 +269,7 @@ impl Writer {
 
 struct ServerLoopContext<'a> {
     session: [u8; 32],
-    edge: &'a mut EdgeDetector,
+    edge: &'a Arc<Mutex<EdgeDetector>>,
     devices: &'a mut VirtualDevices,
     /// Set while the peer owns this seat: the edge leading back to it.
     control: Option<Edge>,
@@ -293,13 +293,21 @@ impl ServerLoopContext<'_> {
     }
 
     fn release(&mut self) -> anyhow::Result<()> {
-        self.control = None;
+        let was_controlled = self.control.take().is_some();
         self.ctrl_held = false;
-        let mut s = self.ipc_state.lock().unwrap();
-        if s.seat == Some(self.session) {
-            s.seat = None;
+        let clear_edge_state = {
+            let mut s = self.ipc_state.lock().unwrap();
+            let owned = s.seat == Some(self.session);
+            if owned {
+                s.seat = None;
+            }
+            owned || (was_controlled && s.seat.is_none())
+        };
+        if clear_edge_state {
+            let mut edge = self.edge.lock().unwrap();
+            edge.set_allowed_edge(None);
+            edge.arm_cooldown(Duration::from_millis(500));
         }
-        drop(s);
         self.devices.release_all()
     }
 
@@ -344,9 +352,14 @@ fn handle_server_message(msg: Message, ctx: &mut ServerLoopContext<'_>) -> anyho
                     let s = ctx.ipc_state.lock().unwrap();
                     s.peers.iter().filter(|p| p.connected).count()
                 };
-                ctx.edge
-                    .set_allowed_edge((neighbours <= 1).then_some(return_edge));
-                ctx.edge.place_at_entry_ratio(&return_edge, ratio);
+                {
+                    let mut edge = ctx.edge.lock().unwrap();
+                    edge.set_allowed_edge((neighbours <= 1).then_some(return_edge));
+                    // Preserve this desktop's existing pointer estimate. The relative
+                    // uinput path has no portable absolute-position operation.
+                    edge.set_locked(false);
+                    edge.arm_cooldown(Duration::from_millis(1500));
+                }
                 ctx.control = Some(return_edge);
                 ctx.refused = None;
                 ctx.ctrl_held = false;
@@ -369,8 +382,15 @@ fn handle_server_message(msg: Message, ctx: &mut ServerLoopContext<'_>) -> anyho
             }
 
             if let InputEvent::MouseMove { dx, dy } = &event {
-                if let Some(exit) = ctx.edge.update(*dx, *dy) {
-                    let ratio = ctx.edge.current_ratio(exit);
+                let crossing = {
+                    let delay_ms = ctx.ipc_state.lock().unwrap().edge_delay_ms;
+                    let mut edge = ctx.edge.lock().unwrap();
+                    edge.set_locked(false);
+                    edge.set_switch_delay(Duration::from_millis(delay_ms.into()));
+                    edge.update(*dx, *dy)
+                        .map(|exit| (exit, edge.current_ratio(exit)))
+                };
+                if let Some((exit, ratio)) = crossing {
                     info!("cursor left via {exit:?} (ratio={ratio:.2}) — ReturnControl");
                     ctx.release()?;
                     ctx.reply(Message::ReturnControl {
@@ -570,16 +590,6 @@ async fn handle(
     let mut devices = VirtualDevices::new()?;
     info!("virtual mouse + keyboard ready");
 
-    let cfg_input = manguesechee_core::config::load()
-        .map(|c| c.input)
-        .unwrap_or_default();
-    let mut edge = EdgeDetector::new(local.screen.0, local.screen.1).with_settings(
-        cfg_input.corner_deadzone_px,
-        cfg_input.switch_delay_ms,
-        false,
-        cfg_input.edge_velocity_threshold,
-    );
-
     let (out_tx, control) = tokio::sync::mpsc::channel::<Message>(16);
     let (selection_tx, selections) = tokio::sync::mpsc::channel(4);
     clipboard::subscribe(peer.id.clone(), selection_tx, local.state.clone());
@@ -599,7 +609,7 @@ async fn handle(
 
     let ctx = ServerLoopContext {
         session: session.1,
-        edge: &mut edge,
+        edge: &local.edge,
         devices: &mut devices,
         control: None,
         refused: None,
@@ -636,7 +646,10 @@ mod tests {
         let files = Arc::new(AtomicBool::new(false));
         let (out_a, mut a_rx) = tokio::sync::mpsc::channel(8);
         let (out_b, mut b_rx) = tokio::sync::mpsc::channel(8);
-        let mut edges = [EdgeDetector::new(1920, 1080), EdgeDetector::new(1920, 1080)];
+        let mut edges = [
+            Arc::new(Mutex::new(EdgeDetector::new(1920, 1080))),
+            Arc::new(Mutex::new(EdgeDetector::new(1920, 1080))),
+        ];
         let mut devices = [VirtualDevices::new()?, VirtualDevices::new()?];
         let [edge_a, edge_b] = &mut edges;
         let [dev_a, dev_b] = &mut devices;
