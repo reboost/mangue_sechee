@@ -464,6 +464,7 @@ pub struct Group {
     next_id: u64,
     seen: Option<SystemTime>,
     retries: u8,
+    retrying: bool,
 }
 
 impl Group {
