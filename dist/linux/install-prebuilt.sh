@@ -69,7 +69,7 @@ esac
 [[ "$EUID" -eq 0 ]] || fail "run as root, for example: sudo ./install-prebuilt.sh --user USER --access capture"
 [[ "$TARGET_USER" != root ]] || fail "the agent must run as a desktop user, not root"
 
-for command_name in uname getconf sort head ldd grep id getent groupadd usermod install udevadm; do
+for command_name in uname getconf ldd grep id getent groupadd usermod install udevadm; do
   command -v "$command_name" >/dev/null 2>&1 || fail "required command is missing: $command_name"
 done
 if [[ "$ACCESS" == inject || "$ACCESS" == both ]]; then
@@ -94,8 +94,13 @@ if [[ ! "$glibc_info" =~ ^glibc[[:space:]]+([0-9]+\.[0-9]+)$ ]]; then
   fail "could not determine the GNU libc version (reported: '$glibc_info')"
 fi
 glibc_version="${BASH_REMATCH[1]}"
-oldest="$(printf '%s\n' 2.35 "$glibc_version" | sort -V | head -n1)"
-[[ "$oldest" == 2.35 ]] || fail "glibc 2.35 or newer is required; detected $glibc_version"
+IFS=. read -r glibc_major glibc_minor _ <<< "$glibc_version"
+if [[ ! "$glibc_major" =~ ^[0-9]+$ || ! "$glibc_minor" =~ ^[0-9]+$ ]]; then
+  fail "could not parse the GNU libc version: $glibc_version"
+fi
+if (( glibc_major < 2 || (glibc_major == 2 && glibc_minor < 35) )); then
+  fail "glibc 2.35 or newer is required; detected $glibc_version"
+fi
 
 for binary in manguesechee-agent manguesechee-cli manguesechee-ui; do
   dependencies="$(ldd "$BUNDLE_ROOT/bin/$binary" 2>&1)" || fail "could not inspect runtime dependencies for $binary: $dependencies"

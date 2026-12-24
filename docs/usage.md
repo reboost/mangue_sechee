@@ -46,7 +46,7 @@ An existing pairing with a matching device ID and certificate on both sides reco
 
 ### Running from source
 
-Use Rust 1.92 or newer, Cargo, a C toolchain, `pkg-config`, and the Fontconfig and xkbcommon development headers. On Debian-based systems the build packages are `build-essential`, `pkg-config`, `libfontconfig-dev` (or `libfontconfig1-dev`), and `libxkbcommon-dev`. On Fedora/RHEL use `gcc`, `pkgconf-pkg-config`, `fontconfig-devel`, and `libxkbcommon-devel`. Clipboard helpers include `wl-clipboard` on Wayland and `xclip` on X11.
+Use Rust 1.92 or newer, Cargo, a C toolchain, `pkg-config`, and the Fontconfig, xkbcommon, and libinput development headers. On Debian-based systems the build packages include `build-essential`, `pkg-config`, `libfontconfig-dev` (or `libfontconfig1-dev`), `libxkbcommon-dev`, and `libinput-dev`. On Fedora/RHEL use `gcc`, `pkgconf-pkg-config`, `fontconfig-devel`, `libxkbcommon-devel`, and `libinput-devel`. Clipboard helpers include `wl-clipboard` on Wayland and `xclip` on X11.
 
 A standalone build requires read access to the physical input devices and write access to `/dev/uinput`. See the [packaged udev rules](../dist/99-manguesechee.rules) for the group and active-session permissions. Run only one agent per user. A second agent for the same user refuses to start.
 
