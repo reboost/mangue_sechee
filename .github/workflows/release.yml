@@ -61,6 +61,18 @@ jobs:
               echo "$rustc_version"
               echo "$cargo_version"
               for script in dist/*.sh dist/linux/*.sh; do bash -n "$script"; done
+              ./dist/install-from-source.sh --help >/dev/null
+              ./dist/linux/install-prebuilt.sh --help >/dev/null
+              if ./dist/linux/install-prebuilt.sh >/tmp/prebuilt-installer.log 2>&1; then
+                echo "error: prebuilt installer accepted missing required options" >&2
+                exit 1
+              fi
+              grep -Fq -- "--user is required" /tmp/prebuilt-installer.log
+              if ./dist/linux/install-prebuilt.sh --user builder >/tmp/prebuilt-installer.log 2>&1; then
+                echo "error: prebuilt installer accepted a missing access mode" >&2
+                exit 1
+              fi
+              grep -Fq -- "--access is required" /tmp/prebuilt-installer.log
               builder cargo fmt --all -- --check
               xdg_config="$(builder mktemp -d)"
               xdg_cache="$(builder mktemp -d)"
