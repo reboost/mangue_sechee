@@ -167,8 +167,7 @@ fn take_motion(value: f64, remainder: &mut f64) -> i32 {
         *remainder = 0.0;
         return 0;
     }
-    // Round to the nearest representable uinput count rather than waiting
-    // for every fractional delta to cross a whole-count boundary.
+    // Truncate toward zero while retaining fractional motion for later events.
     let whole = accumulated.trunc();
     *remainder = accumulated - whole;
     whole.clamp(i32::MIN as f64, i32::MAX as f64) as i32
