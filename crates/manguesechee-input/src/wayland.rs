@@ -324,7 +324,7 @@ fn parse_wlr_randr_geometry(s: &str) -> Option<(u32, u32)> {
             output.transform = value.trim().to_owned();
         } else if let Some(value) = trimmed.strip_prefix("Scale:") {
             output.scale = value.trim().parse().ok();
-        } else if trimmed.contains("(current)") {
+        } else if trimmed.ends_with("(current)") || trimmed.ends_with("(preferred, current)") {
             output.mode = trimmed.split_whitespace().next().and_then(parse_mode);
         }
     }
