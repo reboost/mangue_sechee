@@ -10,7 +10,7 @@ use manguesechee_core::events::{InputEvent, KeyCode};
 use manguesechee_input::{KeyboardCapture, MouseCapture, TimedInputEvent, TouchpadCapture};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -389,10 +389,74 @@ fn run_touchpad_reader(
     Ok(())
 }
 
+#[derive(Default)]
+pub struct ScanResult {
+    mice: Vec<PathBuf>,
+    keyboards: Vec<PathBuf>,
+    error: Option<String>,
+}
+
+impl ScanResult {
+    fn discover(mice: Option<PathBuf>, keyboards: Option<PathBuf>) -> Self {
+        Self {
+            mice: mice
+                .map(|path| vec![path])
+                .unwrap_or_else(manguesechee_input::find_all_mice),
+            keyboards: keyboards
+                .map(|path| vec![path])
+                .unwrap_or_else(manguesechee_input::find_all_keyboards),
+            error: None,
+        }
+    }
+}
+
+fn input_directory_modified() -> Option<SystemTime> {
+    std::fs::metadata("/dev/input")
+        .and_then(|metadata| metadata.modified())
+        .ok()
+}
+
+fn should_rescan(
+    seen: &mut Option<SystemTime>,
+    retries: &mut u8,
+    retrying: &mut bool,
+    changed: Option<SystemTime>,
+    scan_pending: bool,
+) -> bool {
+    if scan_pending {
+        return false;
+    }
+    if changed != *seen {
+        *seen = changed;
+        *retries = 5;
+        *retrying = true;
+    }
+    if *retries == 0 {
+        return false;
+    }
+    *retries -= 1;
+    true
+}
+
+fn finish_scan(retries: &mut u8, retrying: &mut bool, failed: bool) {
+    if failed {
+        if !*retrying {
+            *retries = 5;
+            *retrying = true;
+        }
+    } else {
+        *retries = 0;
+        *retrying = false;
+    }
+}
+
 pub struct Group {
     pub events: mpsc::Receiver<(u64, InputEvent)>,
     pub reports: mpsc::UnboundedReceiver<Report>,
+    pub(crate) scans: mpsc::UnboundedReceiver<ScanResult>,
     links: Links,
+    scan_tx: mpsc::UnboundedSender<ScanResult>,
+    scan_pending: bool,
     mice: Option<PathBuf>,
     keyboards: Option<PathBuf>,
     touchpad_settings: TouchpadConfig,
@@ -410,21 +474,26 @@ impl Group {
     ) -> Self {
         let (events_tx, events) = mpsc::channel(512);
         let (reports_tx, reports) = mpsc::unbounded_channel();
+        let (scan_tx, scans) = mpsc::unbounded_channel();
         Self {
             events,
             reports,
+            scans,
             links: Links {
                 events: events_tx,
                 reports: reports_tx,
                 grab,
             },
+            scan_tx,
+            scan_pending: false,
             mice,
             keyboards,
             touchpad_settings: TouchpadConfig::default(),
             running: HashMap::new(),
             next_id: 0,
-            seen: None,
+            seen: input_directory_modified(),
             retries: 0,
+            retrying: false,
         }
     }
 
@@ -433,82 +502,102 @@ impl Group {
         self
     }
 
-    /// Rescan raw devices and restart a failed libinput seat worker. The
-    /// running libinput context handles touchpad add/remove events itself.
+    /// Schedule bounded rescans after device-node changes or reader failures.
+    /// Missing standalone mice/keyboards are not failures: touchpads are
+    /// managed independently by the persistent libinput seat context.
     pub fn refresh(&mut self) {
-        let changed = std::fs::metadata("/dev/input")
-            .and_then(|metadata| metadata.modified())
-            .ok();
-        if changed != self.seen {
-            self.seen = changed;
-            self.retries = 5;
+        if should_rescan(
+            &mut self.seen,
+            &mut self.retries,
+            &mut self.retrying,
+            input_directory_modified(),
+            self.scan_pending,
+        ) {
+            self.scan();
         }
-
-        let missing = [Kind::Mouse, Kind::Keyboard, Kind::Touchpad]
-            .iter()
-            .any(|kind| {
-                !self
-                    .running
-                    .iter()
-                    .any(|((running_kind, _), task)| running_kind == kind && !task.is_finished())
-            });
-        if self.retries == 0 && !missing {
-            return;
-        }
-        self.retries = self.retries.saturating_sub(1);
-        self.scan();
     }
 
     pub fn lost(&mut self) {
         self.retries = 5;
+        self.retrying = true;
     }
 
+    /// Enumerate input devices away from the routing task. Reader creation
+    /// is applied later by the router when the result is ready.
     pub fn scan(&mut self) {
+        if self.scan_pending {
+            return;
+        }
+        self.scan_pending = true;
+        let mice = self.mice.clone();
+        let keyboards = self.keyboards.clone();
+        let scan_tx = self.scan_tx.clone();
+        tokio::spawn(async move {
+            let result =
+                tokio::task::spawn_blocking(move || ScanResult::discover(mice, keyboards)).await;
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => ScanResult {
+                    error: Some(format!("device discovery worker failed: {error}")),
+                    ..ScanResult::default()
+                },
+            };
+            let _ = scan_tx.send(result);
+        });
+    }
+
+    pub fn apply_scan_result(&mut self, result: ScanResult) {
+        self.scan_pending = false;
         self.running.retain(|_, task| !task.is_finished());
 
-        let mice = self
-            .mice
-            .clone()
-            .map(|path| vec![path])
-            .unwrap_or_else(manguesechee_input::find_all_mice);
-        let keyboards = self
-            .keyboards
-            .clone()
-            .map(|path| vec![path])
-            .unwrap_or_else(manguesechee_input::find_all_keyboards);
+        let mut retry = result.error.is_some();
+        if let Some(error) = result.error {
+            warn!("{error}");
+        }
+        for path in result.mice {
+            retry |= !self.add_reader(Kind::Mouse, path, MouseCapture::open);
+        }
+        for path in result.keyboards {
+            retry |= !self.add_reader(Kind::Keyboard, path, KeyboardCapture::open);
+        }
 
-        let paths = mice
-            .into_iter()
-            .map(|path| (Kind::Mouse, path))
-            .chain(keyboards.into_iter().map(|path| (Kind::Keyboard, path)))
-            .chain(std::iter::once((
-                Kind::Touchpad,
-                PathBuf::from("/dev/input"),
-            )));
-
-        for (kind, path) in paths {
-            let key = (kind, path);
-            if self.running.contains_key(&key) {
-                continue;
-            }
+        let key = (Kind::Touchpad, PathBuf::from("/dev/input"));
+        if !self.running.contains_key(&key) {
             self.next_id += 1;
-            let id = self.next_id;
-            let links = self.links.clone();
-            let task = match kind {
-                Kind::Mouse => MouseCapture::open(&key.1)
-                    .map(|device| ReaderHandle::Async(spawn_reader(id, kind, device, links))),
-                Kind::Keyboard => KeyboardCapture::open(&key.1)
-                    .map(|device| ReaderHandle::Async(spawn_reader(id, kind, device, links))),
-                Kind::Touchpad => spawn_touchpad_reader(id, links, self.touchpad_settings)
-                    .map(ReaderHandle::Touchpad),
-            };
-            match task {
-                Ok(task) => {
-                    self.running.insert(key, task);
+            match spawn_touchpad_reader(self.next_id, self.links.clone(), self.touchpad_settings) {
+                Ok(reader) => {
+                    self.running.insert(key, ReaderHandle::Touchpad(reader));
                 }
-                Err(error) => warn!("{kind:?} {}: {error:#}", key.1.display()),
+                Err(error) => {
+                    warn!("Touchpad {}: {error:#}", key.1.display());
+                    retry = true;
+                }
             }
         }
+        finish_scan(&mut self.retries, &mut self.retrying, retry);
+    }
+
+    fn add_reader<D: Device>(
+        &mut self,
+        kind: Kind,
+        path: PathBuf,
+        open: impl FnOnce(&Path) -> anyhow::Result<D>,
+    ) -> bool {
+        let key = (kind, path.clone());
+        if self.running.contains_key(&key) {
+            return true;
+        }
+        let device = match open(&path) {
+            Ok(device) => device,
+            Err(error) => {
+                warn!("{kind:?} {}: {error:#}", path.display());
+                return false;
+            }
+        };
+        self.next_id += 1;
+        let task = spawn_reader(self.next_id, kind, device, self.links.clone());
+        self.running.insert(key, ReaderHandle::Async(task));
+        true
     }
 }
 
@@ -527,6 +616,112 @@ impl Drop for Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_absent_standalone_mouse_does_not_trigger_periodic_rescans() {
+        let modified = Some(SystemTime::UNIX_EPOCH);
+        let mut seen = modified;
+        let mut retries = 0;
+        let mut retrying = false;
+
+        assert!(!should_rescan(
+            &mut seen,
+            &mut retries,
+            &mut retrying,
+            modified,
+            false,
+        ));
+        assert_eq!(retries, 0);
+    }
+
+    #[test]
+    fn input_device_changes_schedule_only_bounded_rescans() {
+        let initial = Some(SystemTime::UNIX_EPOCH);
+        let changed = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1));
+        let mut seen = initial;
+        let mut retries = 0;
+        let mut retrying = false;
+
+        assert!(should_rescan(
+            &mut seen,
+            &mut retries,
+            &mut retrying,
+            changed,
+            false,
+        ));
+        for _ in 0..4 {
+            assert!(should_rescan(
+                &mut seen,
+                &mut retries,
+                &mut retrying,
+                changed,
+                false,
+            ));
+        }
+        assert_eq!(retries, 0);
+        assert!(!should_rescan(
+            &mut seen,
+            &mut retries,
+            &mut retrying,
+            changed,
+            false,
+        ));
+    }
+
+    #[test]
+    fn a_scan_in_progress_does_not_consume_retries_or_hide_device_changes() {
+        let initial = Some(SystemTime::UNIX_EPOCH);
+        let changed = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1));
+        let mut seen = initial;
+        let mut retries = 0;
+        let mut retrying = false;
+
+        assert!(!should_rescan(
+            &mut seen,
+            &mut retries,
+            &mut retrying,
+            changed,
+            true,
+        ));
+        assert_eq!(seen, initial);
+        assert!(should_rescan(
+            &mut seen,
+            &mut retries,
+            &mut retrying,
+            changed,
+            false,
+        ));
+        assert_eq!(seen, changed);
+    }
+
+    #[test]
+    fn repeated_scan_failures_do_not_refill_the_retry_budget() {
+        let mut seen = Some(SystemTime::UNIX_EPOCH);
+        let mut retries = 0;
+        let mut retrying = false;
+        finish_scan(&mut retries, &mut retrying, true);
+        assert_eq!(retries, 5);
+        for _ in 0..5 {
+            let modified = seen;
+            assert!(should_rescan(
+                &mut seen,
+                &mut retries,
+                &mut retrying,
+                modified,
+                false,
+            ));
+            finish_scan(&mut retries, &mut retrying, true);
+        }
+        assert_eq!(retries, 0);
+        let modified = seen;
+        assert!(!should_rescan(
+            &mut seen,
+            &mut retries,
+            &mut retrying,
+            modified,
+            false,
+        ));
+    }
 
     struct Fake {
         input: mpsc::Receiver<InputEvent>,
