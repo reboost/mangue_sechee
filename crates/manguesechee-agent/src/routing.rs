@@ -764,8 +764,9 @@ mod tests {
 
         {
             let mut edge = r.edge.lock().unwrap();
-            edge.x = 1919.0;
-            edge.y = 321.0;
+            assert_eq!(edge.update(959, -219), None);
+            assert_eq!(edge.x(), 1919.0);
+            assert_eq!(edge.y(), 321.0);
         }
         r.cross(&s, Edge::Right, None);
         confirm(&mut r, &s, 1);
@@ -782,15 +783,15 @@ mod tests {
         assert!(r.active.is_none());
         {
             let mut edge = r.edge.lock().unwrap();
-            assert_eq!(edge.x, 1919.0);
-            assert_eq!(edge.y, 321.0);
+            assert_eq!(edge.x(), 1919.0);
+            assert_eq!(edge.y(), 321.0);
             assert_eq!(
                 edge.update(200, 0),
                 None,
                 "return cooldown suppresses bounce-back"
             );
             assert_eq!(
-                edge.x, 1919.0,
+                edge.x(), 1919.0,
                 "suppression must not invent an inset position"
             );
         }
