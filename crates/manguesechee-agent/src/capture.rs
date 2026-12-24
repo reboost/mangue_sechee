@@ -241,6 +241,10 @@ struct EventPacer {
     last_sent_at: Option<Instant>,
 }
 
+fn should_pace(event: &TimedInputEvent) -> bool {
+    matches!(&event.event, InputEvent::MouseButton { .. })
+}
+
 impl EventPacer {
     fn delay_before(&self, source_usec: u64, now: Instant) -> Duration {
         let (Some(previous_usec), Some(previous_sent_at)) =
@@ -319,7 +323,7 @@ fn run_touchpad_reader(
             // libinput may batch synthetic click events. Recreate their source
             // spacing so double-click recognition survives the handoff, but
             // never pace continuous motion or scrolling.
-            let is_button = matches!(&event.event, InputEvent::MouseButton { .. });
+            let is_button = should_pace(event);
             let delay = if is_button {
                 pacer.delay_before(event.time_usec, Instant::now())
             } else {
@@ -661,9 +665,9 @@ mod event_pacer_tests {
             time_usec: 4_000,
         };
 
-        assert!(!matches!(&motion.event, InputEvent::MouseButton { .. }));
-        assert!(!matches!(&scroll.event, InputEvent::MouseButton { .. }));
-        assert!(matches!(&button.event, InputEvent::MouseButton { .. }));
+        assert!(!should_pace(&motion));
+        assert!(!should_pace(&scroll));
+        assert!(should_pace(&button));
     }
 
     #[test]
