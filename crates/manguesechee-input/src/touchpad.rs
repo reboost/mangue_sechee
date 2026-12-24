@@ -169,7 +169,7 @@ fn take_motion(value: f64, remainder: &mut f64) -> i32 {
     }
     // Round to the nearest representable uinput count rather than waiting
     // for every fractional delta to cross a whole-count boundary.
-    let whole = accumulated.round();
+    let whole = accumulated.trunc();
     *remainder = accumulated - whole;
     whole.clamp(i32::MIN as f64, i32::MAX as f64) as i32
 }
@@ -219,15 +219,14 @@ fn scroll_from_v120(horizontal: f64, vertical: f64) -> Option<InputEvent> {
 fn translate_pointer_event(
     event: PointerEvent,
     motion: &mut MotionRemainder,
-    motion_scale: f64,
 ) -> Option<TimedInputEvent> {
     let time_usec = event.time_usec();
     let translated = match event {
         PointerEvent::Motion(event) => {
-            // The peer's virtual mouse goes through its own input stack. Send
-            // unaccelerated device deltas so pointer acceleration is applied once.
-            let dx = take_motion(event.dx_unaccelerated() * motion_scale, &mut motion.x);
-            let dy = take_motion(event.dy_unaccelerated() * motion_scale, &mut motion.y);
+            // Forward libinput's accelerated deltas, matching the original
+            // smooth path and avoiding raw device-coordinate scaling.
+            let dx = take_motion(event.dx(), &mut motion.x);
+            let dy = take_motion(event.dy(), &mut motion.y);
             if dx == 0 && dy == 0 {
                 None
             } else {
@@ -489,7 +488,6 @@ fn process_events(
     handles: &Arc<Mutex<DeviceHandles>>,
     settings: &TouchpadConfig,
     motion: &mut MotionRemainder,
-    motion_scale: f64,
     forward: bool,
 ) -> anyhow::Result<Vec<TimedInputEvent>> {
     let mut translated = Vec::new();
@@ -524,7 +522,7 @@ fn process_events(
                     state.grabbed && state.touchpads.contains(&sysname)
                 };
                 if managed {
-                    if let Some(event) = translate_pointer_event(pointer, motion, motion_scale) {
+                    if let Some(event) = translate_pointer_event(pointer, motion) {
                         translated.push(event);
                     }
                 }
@@ -543,22 +541,7 @@ pub struct TouchpadCapture {
     input: Libinput,
     handles: Arc<Mutex<DeviceHandles>>,
     settings: TouchpadConfig,
-    motion_scale: f64,
     motion: MotionRemainder,
-}
-
-fn effective_motion_scale(settings: &TouchpadConfig) -> f64 {
-    match settings.motion_scale {
-        Some(value) if value.is_finite() && value > 0.0 => value as f64,
-        Some(value) => {
-            warn!(
-                motion_scale = value,
-                "invalid touchpad motion_scale; using 1.0"
-            );
-            1.0
-        }
-        None => 1.0,
-    }
 }
 
 impl TouchpadCapture {
@@ -573,16 +556,11 @@ impl TouchpadCapture {
             .udev_assign_seat(&seat)
             .map_err(|_| anyhow!("libinput could not assign desktop input seat {seat}"))?;
 
-        let motion_scale = effective_motion_scale(&settings);
-        info!(
-            seat,
-            motion_scale, "libinput udev touchpad context initialized"
-        );
+        info!(seat, "libinput udev touchpad context initialized");
         Ok(Self {
             input,
             handles,
             settings,
-            motion_scale,
             motion: MotionRemainder::default(),
         })
     }
@@ -645,7 +623,6 @@ impl TouchpadCapture {
             &self.handles,
             &self.settings,
             &mut self.motion,
-            self.motion_scale,
             false,
         )?;
         Ok(())
@@ -662,7 +639,6 @@ impl TouchpadCapture {
             &self.handles,
             &self.settings,
             &mut self.motion,
-            self.motion_scale,
             forward,
         )
     }
@@ -687,16 +663,16 @@ mod tests {
     }
 
     #[test]
-    fn fractional_pointer_motion_is_rounded_and_accumulated_without_loss() {
+    fn fractional_pointer_motion_is_truncated_and_accumulated_without_loss() {
         let mut remainder = MotionRemainder::default();
         assert_eq!(take_motion(0.4, &mut remainder.x), 0);
-        assert_eq!(take_motion(0.4, &mut remainder.x), 1);
         assert_eq!(take_motion(0.4, &mut remainder.x), 0);
+        assert_eq!(take_motion(0.4, &mut remainder.x), 1);
         assert!((remainder.x - 0.2).abs() < 0.000001);
 
         assert_eq!(take_motion(-0.4, &mut remainder.y), 0);
-        assert_eq!(take_motion(-0.4, &mut remainder.y), -1);
         assert_eq!(take_motion(-0.4, &mut remainder.y), 0);
+        assert_eq!(take_motion(-0.4, &mut remainder.y), -1);
         assert!((remainder.y + 0.2).abs() < 0.000001);
     }
 
